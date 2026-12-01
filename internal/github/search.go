@@ -193,7 +193,6 @@ type pullRequestDTO struct {
 	HeadRefName    string
 	BaseRefName    string
 	HeadRefOid     string
-	BodyText       string
 	Author         struct{ Login string }
 	Repository     struct{ NameWithOwner string }
 	Comments       struct {
@@ -266,7 +265,6 @@ func (value pullRequestDTO) toDomain(host string) domain.PullRequest {
 		ConversationComments: value.Comments.TotalCount, CommentsComplete: !value.Comments.PageInfo.HasPreviousPage,
 		ReviewsComplete: !value.Reviews.PageInfo.HasPreviousPage,
 		CreatedAt:       value.CreatedAt, UpdatedAt: value.UpdatedAt, ClosedAt: value.ClosedAt, MergedAt: value.MergedAt,
-		Body: cleanText(value.BodyText),
 	}
 }
 

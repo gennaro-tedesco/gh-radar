@@ -33,7 +33,7 @@ func (m Model) View() tea.View {
 }
 
 func (m Model) paneSizes() (leftWidth, previewWidth, gutterWidth, bodyHeight int) {
-	bodyHeight = max(6, m.height-lipgloss.Height(m.tabsView())-lipgloss.Height(m.footerView())-1)
+	bodyHeight = max(6, m.height-lipgloss.Height(m.tabsView())-lipgloss.Height(m.footerView())-2)
 	if m.previewVisible {
 		previewWidth = max(36, m.width*38/100)
 		gutterWidth = 4
@@ -53,10 +53,24 @@ func (m Model) dashboardView() string {
 	body := left
 	if m.previewVisible {
 		gutter := strings.Repeat(" ", gutterWidth)
-		right := m.panel("Preview", m.previewView(m.previewSize()), previewWidth, bodyHeight, m.focus == 1)
+		right := fitBlock(m.previewView(m.previewSize()), previewWidth, bodyHeight)
 		body = lipgloss.JoinHorizontal(lipgloss.Top, left, gutter, right)
 	}
-	return nav + body + "\n" + footer
+	return nav + body + "\n" + m.focusLineView(leftWidth, previewWidth, gutterWidth) + "\n" + footer
+}
+
+func (m Model) focusLineView(leftWidth, previewWidth, gutterWidth int) string {
+	segment := func(width int, focused bool) string {
+		if !focused {
+			return strings.Repeat(" ", width)
+		}
+		return lipgloss.NewStyle().Foreground(themeColor(m.palette().Accent)).Render(strings.Repeat("─", width))
+	}
+	line := segment(leftWidth, m.focus == 0)
+	if m.previewVisible {
+		line += strings.Repeat(" ", gutterWidth) + segment(previewWidth, m.focus == 1)
+	}
+	return line
 }
 
 func (m Model) tabsView() string {
@@ -293,7 +307,7 @@ func (m Model) previewView(width, height int) string {
 
 func (m Model) previewSize() (width, height int) {
 	_, previewWidth, _, bodyHeight := m.paneSizes()
-	return max(10, previewWidth-4), max(1, bodyHeight-2)
+	return max(10, previewWidth-2), max(1, bodyHeight)
 }
 
 var previewSections = []string{"Overview", "Checks", "Activity"}
@@ -397,16 +411,20 @@ func (m Model) previewLabels(pr domain.PullRequest) []string {
 
 func (m Model) previewOverview(pr domain.PullRequest, width int) []string {
 	muted := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted))
-	details, loaded := m.details[pr.Key]
+	body, loaded := m.store.Descriptions[pr.Key]
 	switch {
-	case !loaded && pr.State != domain.StateOpen:
-		return []string{muted.Render("Descriptions are only loaded for open pull requests.")}
-	case !loaded:
-		return []string{muted.Render("Loading description…")}
-	case details.Body == "":
+	case loaded && body == "":
 		return []string{muted.Render("No description provided.")}
+	case loaded:
+		return renderMarkdown(body, max(10, width), m.config.Theme == "catppuccin-latte")
+	case pr.State != domain.StateOpen:
+		return []string{muted.Render("Descriptions are only loaded for open pull requests.")}
+	case m.descriptionRequests[pr.Key] == descriptionPending:
+		return []string{m.spinner.View() + " " + muted.Render("Loading description…")}
+	case m.descriptionRequests[pr.Key] == descriptionFailed:
+		return []string{muted.Render("Description could not be loaded.")}
 	}
-	return strings.Split(ansi.Wrap(details.Body, max(10, width), " "), "\n")
+	return []string{muted.Render("Loading description…")}
 }
 
 func (m Model) previewChecks(pr domain.PullRequest, width int) []string {
@@ -632,32 +650,6 @@ func (m Model) accountLines() []string {
 		lines = append(lines, fmt.Sprintf("• %s (%s)", organization.Login, strings.Join(source, ", ")))
 	}
 	return lines
-}
-
-func (m Model) panel(title, content string, width, height int, focused bool) string {
-	color := themeColor(m.palette().Muted)
-	if focused {
-		color = themeColor(m.palette().Accent)
-	}
-	innerWidth := max(1, width-2)
-	innerHeight := max(1, height-2)
-	lines := strings.Split(clipBlock(content, innerWidth, innerHeight), "\n")
-	for len(lines) < innerHeight {
-		lines = append(lines, "")
-	}
-	if len(lines) > innerHeight {
-		lines = lines[:innerHeight]
-	}
-	border := lipgloss.NewStyle().Foreground(color)
-	rendered := make([]string, 0, height)
-	titleLabel := " " + ansi.Truncate(title, max(1, innerWidth-2), "…") + " "
-	rule := max(0, innerWidth-ansi.StringWidth(titleLabel))
-	rendered = append(rendered, border.Render("╭"+titleLabel+strings.Repeat("─", rule)+"╮"))
-	for _, line := range lines {
-		rendered = append(rendered, border.Render("│")+fitLine(line, innerWidth)+border.Render("│"))
-	}
-	rendered = append(rendered, border.Render("╰"+strings.Repeat("─", innerWidth)+"╯"))
-	return strings.Join(rendered, "\n")
 }
 
 func (m Model) unreadActivity(key domain.PRKey) (domain.ActivityKind, map[domain.ActivityKind]bool) {

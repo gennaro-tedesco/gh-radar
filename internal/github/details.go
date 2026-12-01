@@ -68,3 +68,36 @@ func (c *Client) ClosedBy(ctx context.Context, nodeID string) (string, error) {
 	}
 	return "", nil
 }
+
+const DescriptionBatchSize = 50
+
+func (c *Client) Descriptions(ctx context.Context, nodeIDs []string) (map[string]string, error) {
+	if len(nodeIDs) == 0 {
+		return nil, nil
+	}
+	if len(nodeIDs) > DescriptionBatchSize {
+		return nil, errors.New("description batch exceeds 50 pull requests")
+	}
+	ids := make([]graphql.ID, len(nodeIDs))
+	for index, id := range nodeIDs {
+		ids[index] = graphql.ID(id)
+	}
+	var query struct {
+		Nodes []struct {
+			PullRequest struct {
+				ID   string
+				Body string
+			} `graphql:"... on PullRequest"`
+		} `graphql:"nodes(ids: $ids)"`
+	}
+	if err := c.query(ctx, "PullRequestDescriptions", &query, map[string]any{"ids": ids}); err != nil {
+		return nil, err
+	}
+	result := make(map[string]string, len(query.Nodes))
+	for _, node := range query.Nodes {
+		if node.PullRequest.ID != "" {
+			result[node.PullRequest.ID] = cleanText(node.PullRequest.Body)
+		}
+	}
+	return result, nil
+}

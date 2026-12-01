@@ -5,6 +5,7 @@ package store
 import (
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"sort"
 	"time"
 
@@ -13,15 +14,16 @@ import (
 )
 
 type State struct {
-	Account     domain.Account                      `json:"account"`
-	Entities    map[domain.PRKey]domain.PullRequest `json:"entities"`
-	Tabs        [domain.TabCount][]domain.PRKey     `json:"tabs"`
-	Activities  []domain.Activity                   `json:"activities"`
-	Baseline    bool                                `json:"baseline"`
-	Transition  uint64                              `json:"transition"`
-	LastSuccess time.Time                           `json:"lastSuccess"`
-	Partial     [domain.TabCount]bool               `json:"partial"`
-	Total       [domain.TabCount]int                `json:"total"`
+	Account      domain.Account                      `json:"account"`
+	Entities     map[domain.PRKey]domain.PullRequest `json:"entities"`
+	Tabs         [domain.TabCount][]domain.PRKey     `json:"tabs"`
+	Activities   []domain.Activity                   `json:"activities"`
+	Baseline     bool                                `json:"baseline"`
+	Transition   uint64                              `json:"transition"`
+	LastSuccess  time.Time                           `json:"lastSuccess"`
+	Partial      [domain.TabCount]bool               `json:"partial"`
+	Total        [domain.TabCount]int                `json:"total"`
+	Descriptions map[domain.PRKey]string             `json:"descriptions,omitempty"`
 }
 
 func New(account domain.Account) State {
@@ -349,4 +351,11 @@ func (s State) SortedActivities() []domain.Activity {
 	result := append([]domain.Activity(nil), s.Activities...)
 	sort.SliceStable(result, func(i, j int) bool { return result[i].DetectedAt.After(result[j].DetectedAt) })
 	return result
+}
+
+func (s *State) SetDescriptions(bodies map[domain.PRKey]string) {
+	if s.Descriptions == nil {
+		s.Descriptions = make(map[domain.PRKey]string)
+	}
+	maps.Copy(s.Descriptions, bodies)
 }

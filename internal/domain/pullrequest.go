@@ -110,7 +110,6 @@ type PullRequest struct {
 	ClosedAt             *time.Time        `json:"closedAt,omitempty"`
 	MergedAt             *time.Time        `json:"mergedAt,omitempty"`
 	ClosedBy             string            `json:"closedBy,omitempty"`
-	Body                 string            `json:"-"`
 }
 
 func (p PullRequest) Description() string {

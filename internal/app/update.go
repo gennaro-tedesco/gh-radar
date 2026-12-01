@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/gennaro-tedesco/gh-glance/internal/config"
@@ -21,10 +22,12 @@ import (
 func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	next, command := m.update(message)
 	model := next.(Model)
-	if lookup := model.requestClosedBy(); lookup != nil {
-		return model, tea.Batch(command, lookup)
+	commands := []tea.Cmd{command, model.requestClosedBy(), model.requestSelectedDescription()}
+	if model.loadingDescriptions() && !model.spinning {
+		model.spinning = true
+		commands = append(commands, model.spinner.Tick)
 	}
-	return model, command
+	return model, tea.Batch(commands...)
 }
 
 func (m *Model) requestClosedBy() tea.Cmd {
@@ -44,6 +47,34 @@ func (m *Model) requestClosedBy() tea.Cmd {
 
 func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := message.(type) {
+	case spinner.TickMsg:
+		if !m.loadingDescriptions() {
+			m.spinning = false
+			return m, nil
+		}
+		var command tea.Cmd
+		m.spinner, command = m.spinner.Update(msg)
+		return m, command
+	case descriptionsLoadedMsg:
+		bodies := make(map[domain.PRKey]string, len(msg.bodies))
+		for _, key := range msg.keys {
+			body, ok := msg.bodies[key.NodeID]
+			if msg.err != nil || !ok {
+				m.descriptionRequests[key] = descriptionFailed
+				continue
+			}
+			delete(m.descriptionRequests, key)
+			bodies[key] = body
+		}
+		if msg.err != nil {
+			m.lastError = msg.err
+			return m, nil
+		}
+		m.store.SetDescriptions(bodies)
+		if !m.noCache && m.cachePath != "" {
+			return m, saveCache(m.cachePath, m.store)
+		}
+		return m, nil
 	case closedByLoadedMsg:
 		if msg.err != nil {
 			m.lastError = msg.err
@@ -95,6 +126,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.generation != m.generation {
 			return m, nil
 		}
+		var prefetch tea.Cmd
 		if msg.err != nil {
 			m.lastError = msg.err
 			m.refreshHadError = true
@@ -103,6 +135,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			selected, _ := m.selectedPR()
 			m.applyTabDiscovery(msg.tab, msg.result)
 			m.reconcile(selected.Key)
+			prefetch = m.requestDescriptions(m.store.Tabs[msg.tab])
 			m.refreshAnySuccess = true
 			if !m.refreshBaseline && m.refreshIndex < len(m.refreshOrder)-1 {
 				m.store.Baseline = false
@@ -111,7 +144,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.refreshIndex++
 		if m.refreshIndex < len(m.refreshOrder) {
-			return m, m.refreshCurrentTab()
+			return m, tea.Batch(prefetch, m.refreshCurrentTab())
 		}
 		m.refreshing = false
 		if m.refreshAnySuccess {
@@ -129,7 +162,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.timerGeneration++
-		commands := []tea.Cmd{schedule(nextInterval, m.timerGeneration)}
+		commands := []tea.Cmd{prefetch, schedule(nextInterval, m.timerGeneration)}
 		if !m.noCache && m.cachePath != "" && m.refreshAnySuccess {
 			commands = append(commands, saveCache(m.cachePath, m.store))
 		}
@@ -512,7 +545,7 @@ func (m *Model) selectRowAt(x, y int) {
 		if m.previewVisible {
 			m.focus = 1
 			width, _ := m.previewSize()
-			m.selectPreviewLabelAt(x-leftWidth-gutterWidth-2, y-bodyTop-1, width)
+			m.selectPreviewLabelAt(x-leftWidth-gutterWidth-1, y-bodyTop, width)
 		}
 		return
 	}

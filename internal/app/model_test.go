@@ -3,11 +3,13 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -203,9 +205,9 @@ func TestPreviewSectionsAndScrolling(t *testing.T) {
 	pr.CheckSnapshots = append(pr.CheckSnapshots, domain.CheckSnapshot{ID: "bad", Name: "broken-build", Status: "COMPLETED", Conclusion: "FAILURE"})
 	model.store.Entities[key] = pr
 	detail := pr
-	detail.Body = "This PR bumps the version."
 	detail.CommentSnapshots = []domain.CommentSnapshot{{ID: "c1", Actor: "reviewer", Body: "Looks good to me", UpdatedAt: time.Now()}}
 	model.details = map[domain.PRKey]domain.PullRequest{key: detail}
+	model.store.SetDescriptions(map[domain.PRKey]string{key: "This PR bumps the version."})
 	model.focus = 1
 
 	view := ansi.Strip(model.View().Content)
@@ -504,24 +506,24 @@ func TestGGAndGJumpToTopAndBottom(t *testing.T) {
 	}
 }
 
-func TestPreviewBorderShowsFocus(t *testing.T) {
+func TestFocusLineShowsActivePane(t *testing.T) {
 	model := testModel()
-	accent := ansi.Style{}.ForegroundColor(themeColor(model.palette().Accent)).String()
-	border := func(m Model) string {
-		for _, line := range strings.Split(m.View().Content, "\n") {
-			if strings.Contains(ansi.Strip(line), "╭ Preview ") {
-				return line
-			}
-		}
-		t.Fatal("preview border missing")
-		return ""
+	leftWidth, previewWidth, gutterWidth, _ := model.paneSizes()
+	focusLine := func(m Model) string {
+		lines := strings.Split(m.View().Content, "\n")
+		return ansi.Strip(lines[len(lines)-2])
 	}
-	if strings.Contains(border(model), accent) {
-		t.Fatal("preview border highlighted while PR list has focus")
+	left := strings.Repeat("─", leftWidth) + strings.Repeat(" ", gutterWidth+previewWidth)
+	if focusLine(model) != left {
+		t.Fatalf("focus line = %q, want left pane highlighted", focusLine(model))
 	}
 	updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
-	if !strings.Contains(border(updated.(Model)), accent) {
-		t.Fatal("preview border not highlighted after Tab")
+	right := strings.Repeat(" ", leftWidth+gutterWidth) + strings.Repeat("─", previewWidth)
+	if focusLine(updated.(Model)) != right {
+		t.Fatalf("focus line = %q, want preview pane highlighted", focusLine(updated.(Model)))
+	}
+	if strings.Contains(ansi.Strip(model.View().Content), "╭ Preview") {
+		t.Fatal("preview border still rendered")
 	}
 }
 
@@ -562,6 +564,7 @@ func TestClosedByIsLookedUpOnceWhenPreviewingClosedPR(t *testing.T) {
 	model := testModel()
 	model.client = &ghapi.Client{}
 	model.showAllStates = true
+	model.store.SetDescriptions(map[domain.PRKey]string{model.filtered(model.tab)[0]: ""})
 	key := model.filtered(model.tab)[0]
 	pr := model.store.Entities[key]
 	updated, command := model.Update(tea.KeyPressMsg(tea.Key{Code: 'x', Text: "x"}))
@@ -643,5 +646,102 @@ func key(value string) tea.KeyPressMsg {
 		return tea.KeyPressMsg(tea.Key{Code: 'z', Text: "z"})
 	default:
 		return tea.KeyPressMsg(tea.Key{Text: value})
+	}
+}
+
+func TestRenderMarkdownFormatsBody(t *testing.T) {
+	lines := renderMarkdown("## Summary\n\n- **bold** item\n- `code` item", 40, false)
+	text := ansi.Strip(strings.Join(lines, "\n"))
+	for _, raw := range []string{"**", "`", "- "} {
+		if strings.Contains(text, raw) {
+			t.Fatalf("markdown syntax %q not rendered:\n%s", raw, text)
+		}
+	}
+	for _, want := range []string{"Summary", "• bold item", "code"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("rendered markdown missing %q:\n%s", want, text)
+		}
+	}
+	for _, line := range lines {
+		if ansi.StringWidth(line) > 40 {
+			t.Fatalf("line exceeds width: %q", ansi.Strip(line))
+		}
+	}
+}
+
+func TestSpinnerRunsOnlyWhileLoading(t *testing.T) {
+	model := testModel()
+	model.spinner = spinner.New(spinner.WithSpinner(spinner.Dot))
+	selected := model.filtered(model.tab)[0]
+	model.descriptionRequests = map[domain.PRKey]descriptionState{selected: descriptionPending}
+	updated, command := model.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	model = updated.(Model)
+	if !model.spinning || command == nil {
+		t.Fatal("spinner not started while loading")
+	}
+	if !strings.Contains(ansi.Strip(model.View().Content), model.spinner.View()) {
+		t.Fatal("spinner frame missing next to loading description")
+	}
+	updated, command = model.Update(model.spinner.Tick())
+	model = updated.(Model)
+	if command == nil {
+		t.Fatal("spinner stopped ticking while loading")
+	}
+	delete(model.descriptionRequests, selected)
+	updated, command = model.Update(model.spinner.Tick())
+	model = updated.(Model)
+	if model.spinning || command != nil {
+		t.Fatal("spinner kept ticking after loading finished")
+	}
+	if strings.Contains(ansi.Strip(model.View().Content), ansi.Strip(model.spinner.View())+" Loading") {
+		t.Fatal("spinner frame shown after loading finished")
+	}
+}
+
+func TestSelectedDescriptionLoadsOnDemandAndPersists(t *testing.T) {
+	model := testModel()
+	model.client = &ghapi.Client{}
+	selected := model.filtered(model.tab)[0]
+	other := model.filtered(model.tab)[1]
+	updated, command := model.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	model = updated.(Model)
+	if command == nil || model.descriptionRequests[selected] != descriptionPending {
+		t.Fatal("selected description not requested on demand")
+	}
+	if model.requestDescriptions([]domain.PRKey{selected}) != nil {
+		t.Fatal("pending description requested twice")
+	}
+	updated, _ = model.Update(descriptionsLoadedMsg{keys: []domain.PRKey{selected, other}, bodies: map[string]string{selected.NodeID: "**hi**"}})
+	model = updated.(Model)
+	if model.store.Descriptions[selected] != "**hi**" || model.descriptionRequests[selected] != 0 {
+		t.Fatal("loaded description not stored")
+	}
+	if model.descriptionRequests[other] != descriptionFailed {
+		t.Fatal("description missing from response not marked failed")
+	}
+	if model.requestDescriptions([]domain.PRKey{other}) != nil {
+		t.Fatal("failed description retried before next refresh")
+	}
+	model.beginRefresh()
+	if model.descriptionRequests[other] != 0 {
+		t.Fatal("failed description not reset on refresh")
+	}
+}
+
+func TestDescriptionErrorDoesNotRetryOnEveryUpdate(t *testing.T) {
+	model := testModel()
+	model.client = &ghapi.Client{}
+	selected := model.filtered(model.tab)[0]
+	model.descriptionRequests = map[domain.PRKey]descriptionState{selected: descriptionPending}
+	updated, _ := model.Update(descriptionsLoadedMsg{keys: []domain.PRKey{selected}, err: errors.New("boom")})
+	model = updated.(Model)
+	if model.descriptionRequests[selected] != descriptionFailed {
+		t.Fatal("failed request not marked failed")
+	}
+	if _, command := model.Update(tea.WindowSizeMsg{Width: 120, Height: 30}); command != nil {
+		t.Fatal("failed description retried on unrelated update")
+	}
+	if !strings.Contains(ansi.Strip(model.View().Content), "Description could not be loaded.") {
+		t.Fatal("failure not shown in overview")
 	}
 }

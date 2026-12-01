@@ -58,3 +58,9 @@ type tickMsg struct {
 	generation uint64
 	at         time.Time
 }
+
+type descriptionsLoadedMsg struct {
+	keys   []domain.PRKey
+	bodies map[string]string
+	err    error
+}

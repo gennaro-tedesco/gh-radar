@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"charm.land/bubbles/v2/list"
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/gennaro-tedesco/gh-glance/internal/config"
 	"github.com/gennaro-tedesco/gh-glance/internal/domain"
 	ghapi "github.com/gennaro-tedesco/gh-glance/internal/github"
@@ -27,44 +29,47 @@ const (
 )
 
 type Model struct {
-	client            *ghapi.Client
-	config            config.Config
-	configPath        string
-	cachePath         string
-	noCache           bool
-	store             store.State
-	organizations     []domain.Organization
-	tab               domain.Tab
-	selected          [domain.TabCount]int
-	filters           [domain.TabCount]string
-	activity          int
-	pendingG          bool
-	details           map[domain.PRKey]domain.PullRequest
-	closedByRequested map[domain.PRKey]bool
-	previewSection    int
-	previewScroll     int
-	previewScrollKey  domain.PRKey
-	feedVisible       bool
-	previewVisible    bool
-	showAllStates     bool
-	focus             int
-	mode              mode
-	settings          *ui.Settings
-	width             int
-	height            int
-	refreshing        bool
-	refreshQueued     bool
-	generation        uint64
-	refreshOrder      []domain.Tab
-	refreshIndex      int
-	refreshBaseline   bool
-	refreshAnySuccess bool
-	refreshHadError   bool
-	hydrationQueue    [][]string
-	hydrationIndex    int
-	timerGeneration   uint64
-	status            string
-	lastError         error
+	client              *ghapi.Client
+	config              config.Config
+	configPath          string
+	cachePath           string
+	noCache             bool
+	store               store.State
+	organizations       []domain.Organization
+	tab                 domain.Tab
+	selected            [domain.TabCount]int
+	filters             [domain.TabCount]string
+	activity            int
+	pendingG            bool
+	details             map[domain.PRKey]domain.PullRequest
+	closedByRequested   map[domain.PRKey]bool
+	descriptionRequests map[domain.PRKey]descriptionState
+	previewSection      int
+	previewScroll       int
+	previewScrollKey    domain.PRKey
+	feedVisible         bool
+	previewVisible      bool
+	showAllStates       bool
+	focus               int
+	mode                mode
+	settings            *ui.Settings
+	width               int
+	height              int
+	refreshing          bool
+	refreshQueued       bool
+	generation          uint64
+	refreshOrder        []domain.Tab
+	refreshIndex        int
+	refreshBaseline     bool
+	refreshAnySuccess   bool
+	refreshHadError     bool
+	hydrationQueue      [][]string
+	hydrationIndex      int
+	timerGeneration     uint64
+	status              string
+	lastError           error
+	spinner             spinner.Model
+	spinning            bool
 }
 
 func New(client *ghapi.Client, value config.Config, configPath string, noCache bool) Model {
@@ -72,6 +77,7 @@ func New(client *ghapi.Client, value config.Config, configPath string, noCache b
 		client: client, config: value, configPath: configPath, noCache: noCache,
 		feedVisible: value.ShowActivityFeed, previewVisible: value.ShowPreview,
 		width: 100, height: 30, status: "Loading identity…",
+		spinner: spinner.New(spinner.WithSpinner(spinner.Dot), spinner.WithStyle(lipgloss.NewStyle().Foreground(themeColor(palettes[value.Theme].Accent)))),
 	}
 }
 
@@ -153,6 +159,11 @@ func (m *Model) beginRefresh() tea.Cmd {
 		m.refreshQueued = true
 		return nil
 	}
+	for key, state := range m.descriptionRequests {
+		if state == descriptionFailed {
+			delete(m.descriptionRequests, key)
+		}
+	}
 	m.refreshing = true
 	m.generation++
 	m.refreshOrder = []domain.Tab{m.tab}
@@ -227,4 +238,58 @@ func (m *Model) reconcile(key domain.PRKey) {
 
 func (m Model) orgLabel() string {
 	return fmt.Sprintf("%d orgs", len(m.organizations))
+}
+
+type descriptionState int
+
+const (
+	descriptionPending descriptionState = iota + 1
+	descriptionFailed
+)
+
+func (m Model) loadingDescriptions() bool {
+	for _, state := range m.descriptionRequests {
+		if state == descriptionPending {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) requestDescriptions(keys []domain.PRKey) tea.Cmd {
+	if m.client == nil {
+		return nil
+	}
+	if m.descriptionRequests == nil {
+		m.descriptionRequests = make(map[domain.PRKey]descriptionState)
+	}
+	pending := make([]domain.PRKey, 0, ghapi.DescriptionBatchSize)
+	for _, key := range keys {
+		if m.store.Entities[key].State != domain.StateOpen || m.descriptionRequests[key] != 0 {
+			continue
+		}
+		m.descriptionRequests[key] = descriptionPending
+		pending = append(pending, key)
+		if len(pending) == ghapi.DescriptionBatchSize {
+			break
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	return loadDescriptions(m.client, pending)
+}
+
+func (m *Model) requestSelectedDescription() tea.Cmd {
+	if !m.previewVisible {
+		return nil
+	}
+	pr, ok := m.selectedPR()
+	if !ok {
+		return nil
+	}
+	if _, loaded := m.store.Descriptions[pr.Key]; loaded {
+		return nil
+	}
+	return m.requestDescriptions([]domain.PRKey{pr.Key})
 }

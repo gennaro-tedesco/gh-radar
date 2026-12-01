@@ -92,3 +92,16 @@ func schedule(interval time.Duration, generation uint64) tea.Cmd {
 		return tickMsg{generation: generation, at: at}
 	})
 }
+
+func loadDescriptions(client *ghapi.Client, keys []domain.PRKey) tea.Cmd {
+	nodeIDs := make([]string, len(keys))
+	for index, key := range keys {
+		nodeIDs[index] = key.NodeID
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		bodies, err := client.Descriptions(ctx, nodeIDs)
+		return descriptionsLoadedMsg{keys: keys, bodies: bodies, err: err}
+	}
+}
