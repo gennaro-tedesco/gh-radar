@@ -1,0 +1,225 @@
+// Package app owns all mutable runtime state in the Bubble Tea update loop.
+// FEATURE: Application Runtime
+package app
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"charm.land/bubbles/v2/list"
+	tea "charm.land/bubbletea/v2"
+	"github.com/gennaro-tedesco/gh-glance/internal/config"
+	"github.com/gennaro-tedesco/gh-glance/internal/domain"
+	ghapi "github.com/gennaro-tedesco/gh-glance/internal/github"
+	"github.com/gennaro-tedesco/gh-glance/internal/store"
+	"github.com/gennaro-tedesco/gh-glance/internal/ui"
+)
+
+type mode int
+
+const (
+	modeNormal mode = iota
+	modeSearch
+	modeSettings
+	modeConfirmAll
+)
+
+type Model struct {
+	client            *ghapi.Client
+	config            config.Config
+	configPath        string
+	cachePath         string
+	noCache           bool
+	store             store.State
+	organizations     []domain.Organization
+	tab               domain.Tab
+	selected          [domain.TabCount]int
+	filters           [domain.TabCount]string
+	activity          int
+	pendingG          bool
+	feedVisible       bool
+	previewVisible    bool
+	showAllStates     bool
+	focus             int
+	mode              mode
+	settings          *ui.Settings
+	width             int
+	height            int
+	refreshing        bool
+	refreshQueued     bool
+	generation        uint64
+	refreshOrder      []domain.Tab
+	refreshIndex      int
+	refreshBaseline   bool
+	refreshAnySuccess bool
+	refreshHadError   bool
+	hydrationQueue    [][]string
+	hydrationIndex    int
+	timerGeneration   uint64
+	status            string
+	lastError         error
+}
+
+func New(client *ghapi.Client, value config.Config, configPath string, noCache bool) Model {
+	return Model{
+		client: client, config: value, configPath: configPath, noCache: noCache,
+		feedVisible: value.ShowActivityFeed, previewVisible: value.ShowPreview,
+		width: 100, height: 30, status: "Loading identity…",
+	}
+}
+
+func (m Model) Init() tea.Cmd {
+	return loadIdentity(m.client)
+}
+
+func (m Model) filtered(tab domain.Tab) []domain.PRKey {
+	keys := make([]domain.PRKey, 0, len(m.store.Tabs[tab]))
+	window, err := time.ParseDuration(m.config.HistoryWindow)
+	if err != nil {
+		window = 7 * 24 * time.Hour
+	}
+	cutoff := time.Now().Add(-window)
+	for _, key := range m.store.Tabs[tab] {
+		pr := m.store.Entities[key]
+		if !pr.UpdatedAt.Before(cutoff) && (m.showAllStates || pr.State == domain.StateOpen) {
+			keys = append(keys, key)
+		}
+	}
+	term := strings.TrimSpace(m.filters[tab])
+	if term == "" {
+		return append([]domain.PRKey(nil), keys...)
+	}
+	targets := make([]string, len(keys))
+	for index, key := range keys {
+		targets[index] = m.store.Entities[key].FilterValue()
+	}
+	ranks := list.DefaultFilter(term, targets)
+	result := make([]domain.PRKey, 0, len(ranks))
+	numeric := strings.TrimPrefix(term, "#")
+	exact, err := strconv.Atoi(numeric)
+	if err == nil {
+		for _, rank := range ranks {
+			if m.store.Entities[keys[rank.Index]].Number == exact {
+				result = append(result, keys[rank.Index])
+			}
+		}
+	}
+	for _, rank := range ranks {
+		key := keys[rank.Index]
+		if err == nil && m.store.Entities[key].Number == exact {
+			continue
+		}
+		result = append(result, key)
+	}
+	return result
+}
+
+func (m Model) selectedPR() (domain.PullRequest, bool) {
+	keys := m.filtered(m.tab)
+	if len(keys) == 0 {
+		return domain.PullRequest{}, false
+	}
+	index := min(max(0, m.selected[m.tab]), len(keys)-1)
+	value, exists := m.store.Entities[keys[index]]
+	return value, exists
+}
+
+func (m Model) selectedActivity() (domain.Activity, bool) {
+	activities := m.store.SortedActivities()
+	if len(activities) == 0 {
+		return domain.Activity{}, false
+	}
+	index := min(max(0, m.activity), len(activities)-1)
+	return activities[index], true
+}
+
+func (m Model) interval() time.Duration {
+	value, err := time.ParseDuration(m.config.RefreshInterval)
+	if err != nil {
+		return 30 * time.Second
+	}
+	return value
+}
+
+func (m *Model) beginRefresh() tea.Cmd {
+	if m.refreshing || m.store.Account.Login == "" {
+		m.refreshQueued = true
+		return nil
+	}
+	m.refreshing = true
+	m.generation++
+	m.refreshOrder = []domain.Tab{m.tab}
+	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
+		if tab != m.tab {
+			m.refreshOrder = append(m.refreshOrder, tab)
+		}
+	}
+	m.refreshIndex = 0
+	m.refreshBaseline = m.store.Baseline
+	m.refreshAnySuccess = false
+	m.refreshHadError = false
+	m.status = "Refreshing…"
+	return m.refreshCurrentTab()
+}
+
+func (m Model) refreshCurrentTab() tea.Cmd {
+	history, err := time.ParseDuration(m.config.HistoryWindow)
+	if err != nil {
+		history = 30 * 24 * time.Hour
+	}
+	tab := m.refreshOrder[m.refreshIndex]
+	return refreshTab(m.client, m.store.Account.Login, tab, history, false, m.generation)
+}
+
+func (m *Model) beginHydration() tea.Cmd {
+	seen := make(map[string]bool)
+	ids := make([]string, 0, 50)
+	for _, tab := range m.refreshOrder {
+		for _, key := range m.store.Tabs[tab] {
+			pr := m.store.Entities[key]
+			if pr.State != domain.StateOpen || seen[key.NodeID] {
+				continue
+			}
+			ids = append(ids, key.NodeID)
+			seen[key.NodeID] = true
+			if len(ids) == 50 {
+				break
+			}
+		}
+		if len(ids) == 50 {
+			break
+		}
+	}
+	m.hydrationQueue = nil
+	for len(ids) > 0 {
+		size := min(10, len(ids))
+		m.hydrationQueue = append(m.hydrationQueue, append([]string(nil), ids[:size]...))
+		ids = ids[size:]
+	}
+	m.hydrationIndex = 0
+	if len(m.hydrationQueue) == 0 {
+		return nil
+	}
+	return hydrate(m.client, m.hydrationQueue[0], m.generation)
+}
+
+func (m *Model) reconcile(key domain.PRKey) {
+	keys := m.filtered(m.tab)
+	for index, candidate := range keys {
+		if candidate == key {
+			m.selected[m.tab] = index
+			return
+		}
+	}
+	if len(keys) == 0 {
+		m.selected[m.tab] = 0
+	} else {
+		m.selected[m.tab] = min(m.selected[m.tab], len(keys)-1)
+	}
+}
+
+func (m Model) orgLabel() string {
+	return fmt.Sprintf("%d orgs", len(m.organizations))
+}

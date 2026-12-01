@@ -1,0 +1,350 @@
+// Package store owns normalized pull requests, tab membership, and activity.
+// FEATURE: Normalized Store
+package store
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/gennaro-tedesco/gh-glance/internal/domain"
+	ghapi "github.com/gennaro-tedesco/gh-glance/internal/github"
+)
+
+type State struct {
+	Account     domain.Account                      `json:"account"`
+	Entities    map[domain.PRKey]domain.PullRequest `json:"entities"`
+	Tabs        [domain.TabCount][]domain.PRKey     `json:"tabs"`
+	Activities  []domain.Activity                   `json:"activities"`
+	Baseline    bool                                `json:"baseline"`
+	Transition  uint64                              `json:"transition"`
+	LastSuccess time.Time                           `json:"lastSuccess"`
+	Partial     [domain.TabCount]bool               `json:"partial"`
+	Total       [domain.TabCount]int                `json:"total"`
+}
+
+func New(account domain.Account) State {
+	return State{Account: account, Entities: make(map[domain.PRKey]domain.PullRequest)}
+}
+
+func (s *State) Apply(discovery ghapi.Discovery, now time.Time) {
+	if s.Entities == nil {
+		s.Entities = make(map[domain.PRKey]domain.PullRequest)
+	}
+	incoming := make(map[domain.PRKey]domain.PullRequest)
+	var memberships [domain.TabCount][]domain.PRKey
+	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
+		seen := make(map[domain.PRKey]bool)
+		for _, pr := range discovery.ByTab[tab] {
+			incoming[pr.Key] = pr
+			if !seen[pr.Key] {
+				memberships[tab] = append(memberships[tab], pr.Key)
+				seen[pr.Key] = true
+			}
+		}
+	}
+	if s.Baseline {
+		s.detectMembershipChanges(memberships, incoming, now)
+	}
+	s.retainMentionHistory(&memberships, incoming, now)
+	for key, current := range incoming {
+		previous, exists := s.Entities[key]
+		if exists {
+			current = preserveIncomplete(previous, current)
+		}
+		if s.Baseline {
+			if exists {
+				s.diff(previous, current, now)
+			} else {
+				s.emit(current, domain.ActivityNewPR, "", "", "New pull request discovered", current.URL, nil, now)
+			}
+		}
+		s.Entities[key] = current
+	}
+	s.Tabs = memberships
+	s.Partial = discovery.Partial
+	s.Total = discovery.Total
+	s.LastSuccess = discovery.FinishedAt
+	s.Baseline = true
+	s.trim()
+}
+
+func preserveIncomplete(previous, current domain.PullRequest) domain.PullRequest {
+	if !current.Checks.Available && len(current.CheckSnapshots) == 0 {
+		current.Checks = previous.Checks
+		current.CheckSnapshots = previous.CheckSnapshots
+	}
+	if !current.CommentsComplete && len(current.CommentSnapshots) == 0 {
+		current.CommentSnapshots = previous.CommentSnapshots
+	}
+	if !current.ReviewsComplete && len(current.ReviewSnapshots) == 0 {
+		current.ReviewSnapshots = previous.ReviewSnapshots
+	}
+	return current
+}
+
+func (s *State) MergeDetails(items []domain.PullRequest, now time.Time) {
+	for _, current := range items {
+		previous, exists := s.Entities[current.Key]
+		if !exists {
+			continue
+		}
+		if s.Baseline {
+			if previous.CommentsComplete || len(previous.CommentSnapshots) > 0 {
+				s.diffComments(previous, current, now)
+			}
+			if previous.ReviewsComplete || len(previous.ReviewSnapshots) > 0 {
+				s.diffReviews(previous, current, now)
+			}
+			if previous.Checks.Available || len(previous.CheckSnapshots) > 0 {
+				s.diffChecks(previous, current, now)
+			}
+		}
+		s.Entities[current.Key] = current
+	}
+}
+
+func (s *State) detectMembershipChanges(memberships [domain.TabCount][]domain.PRKey, incoming map[domain.PRKey]domain.PullRequest, now time.Time) {
+	oldReview := keySet(s.Tabs[domain.TabReview])
+	newReview := keySet(memberships[domain.TabReview])
+	for key := range newReview {
+		if !oldReview[key] {
+			if _, existed := s.Entities[key]; existed {
+				pr := incoming[key]
+				s.emit(pr, domain.ActivityRequest, key.NodeID, "", "Review requested", pr.URL, nil, now)
+			}
+		}
+	}
+	for key := range oldReview {
+		if !newReview[key] {
+			pr := s.Entities[key]
+			s.emit(pr, domain.ActivityRequest, key.NodeID, "", "Review request no longer current", pr.URL, nil, now)
+		}
+	}
+	oldMentions := keySet(s.Tabs[domain.TabMentions])
+	for _, key := range memberships[domain.TabMentions] {
+		if !oldMentions[key] {
+			if _, existed := s.Entities[key]; existed {
+				pr := incoming[key]
+				s.emit(pr, domain.ActivityNewPR, key.NodeID, "", "Mention discovered", pr.URL, nil, now)
+			}
+		}
+	}
+}
+
+func (s *State) retainMentionHistory(tabs *[domain.TabCount][]domain.PRKey, incoming map[domain.PRKey]domain.PullRequest, now time.Time) {
+	current := keySet(tabs[domain.TabMentions])
+	for _, oldKey := range s.Tabs[domain.TabMentions] {
+		if current[oldKey] {
+			continue
+		}
+		old, exists := s.Entities[oldKey]
+		if !exists || now.Sub(old.UpdatedAt) > 30*24*time.Hour {
+			continue
+		}
+		if _, retained := incoming[oldKey]; !retained {
+			incoming[oldKey] = old
+		}
+		tabs[domain.TabMentions] = append(tabs[domain.TabMentions], oldKey)
+	}
+}
+
+func keySet(keys []domain.PRKey) map[domain.PRKey]bool {
+	result := make(map[domain.PRKey]bool, len(keys))
+	for _, key := range keys {
+		result[key] = true
+	}
+	return result
+}
+
+func (s *State) diff(old, current domain.PullRequest, now time.Time) {
+	commentChanged := s.diffComments(old, current, now)
+	reviewChanged := s.diffReviews(old, current, now)
+	s.diffChecks(old, current, now)
+	if !commentChanged && old.ConversationComments != current.ConversationComments {
+		s.emit(current, domain.ActivityComment, "", "", fmt.Sprintf("Comments %d → %d", old.ConversationComments, current.ConversationComments), current.URL, nil, now)
+	}
+	if !reviewChanged && old.ReviewDecision != current.ReviewDecision {
+		s.emit(current, domain.ActivityReview, "", "", fmt.Sprintf("Review %s → %s", label(old.ReviewDecision), label(current.ReviewDecision)), current.URL, nil, now)
+	}
+	if old.State != current.State {
+		s.emit(current, domain.ActivityLifecycle, "", "", fmt.Sprintf("%s → %s", old.State, current.State), current.URL, lifecycleTime(current), now)
+	}
+	if old.HeadOID != "" && old.HeadOID != current.HeadOID {
+		s.emit(current, domain.ActivityHeadCommit, current.HeadOID, "", "New head commit", current.URL, nil, now)
+	}
+}
+
+func (s *State) diffComments(old, current domain.PullRequest, now time.Time) bool {
+	previous := make(map[string]domain.CommentSnapshot, len(old.CommentSnapshots))
+	for _, snapshot := range old.CommentSnapshots {
+		previous[snapshot.ID] = snapshot
+	}
+	changed := false
+	for _, snapshot := range current.CommentSnapshots {
+		before, exists := previous[snapshot.ID]
+		if !exists {
+			summary := "New comment"
+			if snapshot.Actor != "" {
+				summary += " by @" + snapshot.Actor
+			}
+			occurred := snapshot.UpdatedAt
+			s.emit(current, domain.ActivityComment, snapshot.ID, snapshot.Actor, summary, snapshot.URL, &occurred, now)
+			changed = true
+		} else if snapshot.UpdatedAt.After(before.UpdatedAt) {
+			occurred := snapshot.UpdatedAt
+			s.emit(current, domain.ActivityComment, snapshot.ID, snapshot.Actor, "Comment edited by @"+snapshot.Actor, snapshot.URL, &occurred, now)
+			changed = true
+		}
+	}
+	return changed
+}
+
+func (s *State) diffReviews(old, current domain.PullRequest, now time.Time) bool {
+	previous := make(map[string]domain.ReviewSnapshot, len(old.ReviewSnapshots))
+	for _, snapshot := range old.ReviewSnapshots {
+		previous[snapshot.ID] = snapshot
+	}
+	changed := false
+	for _, snapshot := range current.ReviewSnapshots {
+		before, exists := previous[snapshot.ID]
+		if !exists || before.State != snapshot.State {
+			summary := fmt.Sprintf("Review %s by @%s", snapshot.State, snapshot.Actor)
+			occurred := snapshot.SubmittedAt
+			s.emit(current, domain.ActivityReview, snapshot.ID, snapshot.Actor, summary, snapshot.URL, &occurred, now)
+			changed = true
+		}
+	}
+	return changed
+}
+
+func (s *State) diffChecks(old, current domain.PullRequest, now time.Time) {
+	previous := make(map[string]domain.CheckSnapshot, len(old.CheckSnapshots))
+	for _, snapshot := range old.CheckSnapshots {
+		previous[snapshot.ID+"@"+snapshot.HeadOID] = snapshot
+	}
+	failed := false
+	for _, snapshot := range current.CheckSnapshots {
+		before, exists := previous[snapshot.ID+"@"+snapshot.HeadOID]
+		if domain.CheckFailed(snapshot.Conclusion) && (!exists || before.Conclusion != snapshot.Conclusion) {
+			s.emit(current, domain.ActivityCheck, snapshot.ID, "", fmt.Sprintf("%s: %s", snapshot.Name, snapshot.Conclusion), snapshot.URL, nil, now)
+			failed = true
+		}
+	}
+	if !old.Checks.Available || !current.Checks.Available {
+		return
+	}
+	if old.Checks.Failed == 0 && current.Checks.Failed > 0 && !failed {
+		s.emit(current, domain.ActivityCheck, "", "", "Checks failing: "+checks(current.Checks), current.URL, nil, now)
+	}
+	if old.Checks.Failed > 0 && current.Checks.Failed == 0 && current.Checks.Pending == 0 {
+		s.emit(current, domain.ActivityCheck, "", "", "Checks passing again", current.URL, nil, now)
+	}
+}
+
+func (s *State) emit(pr domain.PullRequest, kind domain.ActivityKind, subject, actor, summary, url string, occurred *time.Time, now time.Time) {
+	s.Transition++
+	source := fmt.Sprintf("%s:%s:%s:%d:%s", pr.Key, kind, subject, s.Transition, summary)
+	id := fmt.Sprintf("%x", sha256.Sum256([]byte(source)))[:20]
+	if url == "" {
+		url = pr.URL
+	}
+	s.Activities = append([]domain.Activity{{
+		ID: id, PR: pr.Key, Kind: kind, SubjectID: subject, Actor: actor,
+		Summary: summary, URL: url, OccurredAt: occurred, DetectedAt: now, Read: false,
+	}}, s.Activities...)
+}
+
+func (s *State) Acknowledge(id string) {
+	for index := range s.Activities {
+		if s.Activities[index].ID == id {
+			s.Activities[index].Read = true
+			return
+		}
+	}
+}
+
+func (s *State) AcknowledgePR(key domain.PRKey) {
+	for index := range s.Activities {
+		if s.Activities[index].PR == key {
+			s.Activities[index].Read = true
+		}
+	}
+}
+
+func (s *State) AcknowledgeAll() {
+	for index := range s.Activities {
+		s.Activities[index].Read = true
+	}
+}
+
+func (s State) UnreadEvents() int {
+	count := 0
+	for _, event := range s.Activities {
+		if !event.Read {
+			count++
+		}
+	}
+	return count
+}
+
+func (s State) UnreadPRs(tab domain.Tab) int {
+	keys := make(map[domain.PRKey]bool)
+	for _, key := range s.Tabs[tab] {
+		keys[key] = true
+	}
+	unread := make(map[domain.PRKey]bool)
+	for _, event := range s.Activities {
+		if !event.Read && keys[event.PR] {
+			unread[event.PR] = true
+		}
+	}
+	return len(unread)
+}
+
+func (s *State) trim() {
+	cutoff := time.Now().Add(-30 * 24 * time.Hour)
+	kept := s.Activities[:0]
+	acknowledged := 0
+	for _, event := range s.Activities {
+		if event.Read && (event.DetectedAt.Before(cutoff) || acknowledged >= 1000) {
+			continue
+		}
+		if event.Read {
+			acknowledged++
+		}
+		kept = append(kept, event)
+	}
+	s.Activities = kept
+}
+
+func label(value domain.ReviewDecision) string {
+	if value == "" {
+		return "none"
+	}
+	return string(value)
+}
+
+func checks(value domain.CheckSummary) string {
+	if !value.Available {
+		return "unavailable"
+	}
+	return fmt.Sprintf("%d passed, %d failed, %d pending", value.Passed, value.Failed, value.Pending)
+}
+
+func lifecycleTime(pr domain.PullRequest) *time.Time {
+	if pr.State == domain.StateMerged {
+		return pr.MergedAt
+	}
+	if pr.State == domain.StateClosed {
+		return pr.ClosedAt
+	}
+	return nil
+}
+
+func (s State) SortedActivities() []domain.Activity {
+	result := append([]domain.Activity(nil), s.Activities...)
+	sort.SliceStable(result, func(i, j int) bool { return result[i].DetectedAt.After(result[j].DetectedAt) })
+	return result
+}

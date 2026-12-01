@@ -1,0 +1,85 @@
+// Package app converts network, disk, browser, and timer work into messages.
+// FEATURE: Application Runtime
+package app
+
+import (
+	"context"
+	"io"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/cli/go-gh/v2/pkg/browser"
+	"github.com/gennaro-tedesco/gh-glance/internal/config"
+	"github.com/gennaro-tedesco/gh-glance/internal/domain"
+	ghapi "github.com/gennaro-tedesco/gh-glance/internal/github"
+	"github.com/gennaro-tedesco/gh-glance/internal/store"
+)
+
+func loadIdentity(client *ghapi.Client) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		account, err := client.Identity(ctx)
+		return identityLoadedMsg{account: account, err: err}
+	}
+}
+
+func loadOrganizations(client *ghapi.Client) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		values, err := client.Organizations(ctx)
+		return organizationsLoadedMsg{values: values, err: err}
+	}
+}
+
+func refreshTab(client *ghapi.Client, login string, tab domain.Tab, historyWindow time.Duration, allHistory bool, generation uint64) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		result, err := client.DiscoverTab(ctx, login, tab, historyWindow, allHistory)
+		return refreshTabResultMsg{generation: generation, tab: tab, result: result, err: err}
+	}
+}
+
+func hydrate(client *ghapi.Client, nodeIDs []string, generation uint64) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		items, err := client.Hydrate(ctx, nodeIDs)
+		return detailLoadedMsg{generation: generation, items: items, err: err}
+	}
+}
+
+func loadCache(path string, account domain.Account) tea.Cmd {
+	return func() tea.Msg {
+		value, err := store.LoadCache(path, account)
+		return cacheLoadedMsg{state: value, err: err}
+	}
+}
+
+func saveCache(path string, state store.State) tea.Cmd {
+	return func() tea.Msg {
+		return cacheSavedMsg{err: store.SaveCache(path, state)}
+	}
+}
+
+func saveConfiguration(path string, value config.Config) tea.Cmd {
+	return func() tea.Msg {
+		err := config.Save(path, value)
+		return configSavedMsg{value: value, err: err}
+	}
+}
+
+func openURL(url string) tea.Cmd {
+	return func() tea.Msg {
+		opener := browser.New("", io.Discard, io.Discard)
+		return browserOpenedMsg{err: opener.Browse(url)}
+	}
+}
+
+func schedule(interval time.Duration, generation uint64) tea.Cmd {
+	return tea.Tick(interval, func(at time.Time) tea.Msg {
+		return tickMsg{generation: generation, at: at}
+	})
+}

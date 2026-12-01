@@ -1,0 +1,484 @@
+// Package app tests reducer navigation, filtering, refresh coalescing, and rendering.
+// FEATURE: Application Runtime
+package app
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/gennaro-tedesco/gh-glance/internal/config"
+	"github.com/gennaro-tedesco/gh-glance/internal/domain"
+	ghapi "github.com/gennaro-tedesco/gh-glance/internal/github"
+	"github.com/gennaro-tedesco/gh-glance/internal/store"
+	"github.com/gennaro-tedesco/gh-glance/internal/ui"
+)
+
+func TestNumericFilterPrioritizesExactNumbersAcrossRepositories(t *testing.T) {
+	model := testModel()
+	model.filters[domain.TabMine] = "42"
+	keys := model.filtered(domain.TabMine)
+	if len(keys) != 3 {
+		t.Fatalf("got %d matches", len(keys))
+	}
+	for _, key := range keys[:2] {
+		if model.store.Entities[key].Number != 42 {
+			t.Fatal("non-exact number ranked before exact matches")
+		}
+	}
+	if model.store.Entities[keys[2]].Number != 142 {
+		t.Fatal("fuzzy numeric match was lost")
+	}
+}
+
+func TestActivityWindowAndStateFilterAreIndependent(t *testing.T) {
+	model := testModel()
+	openKey := model.store.Tabs[domain.TabMine][0]
+	open := model.store.Entities[openKey]
+	open.UpdatedAt = time.Now().Add(-8 * 24 * time.Hour)
+	model.store.Entities[openKey] = open
+	key := domain.PRKey{Host: "github.com", NodeID: "merged"}
+	model.store.Entities[key] = domain.PullRequest{
+		Key: key, Repository: "acme/api", Number: 99,
+		Title: "Merged", State: domain.StateMerged, UpdatedAt: time.Now(),
+	}
+	model.store.Tabs[domain.TabMine] = append(model.store.Tabs[domain.TabMine], key)
+	if len(model.filtered(domain.TabMine)) != 2 {
+		t.Fatal("default open state filter did not hide stale open and recent merged pull requests")
+	}
+	model.showAllStates = true
+	if len(model.filtered(domain.TabMine)) != 3 {
+		t.Fatal("all-states filter did not reveal recent merged pull request")
+	}
+}
+
+func TestTabCountsMatchVisibleLists(t *testing.T) {
+	model := testModel()
+	if !strings.Contains(model.tabsView(), "My Pull Requests (3)") {
+		t.Fatalf("tab does not show visible list count: %q", ansi.Strip(model.tabsView()))
+	}
+	model.filters[domain.TabMine] = "feature/one"
+	if !strings.Contains(model.tabsView(), "My Pull Requests (1)") {
+		t.Fatalf("tab count does not follow filter: %q", ansi.Strip(model.tabsView()))
+	}
+}
+
+func TestSettingsEditorRespondsAndSaves(t *testing.T) {
+	model := testModel()
+	model.mode = modeSettings
+	model.settings = ui.NewSettings(model.config, model.width, model.height)
+	updated, _ := model.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	got := updated.(Model)
+	if got.settings.Cursor != 1 {
+		t.Fatalf("settings cursor = %d", got.settings.Cursor)
+	}
+	updated, _ = got.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
+	got = updated.(Model)
+	if got.settings.History != "720h" {
+		t.Fatalf("history = %s", got.settings.History)
+	}
+	got.settings.Cursor = 4
+	updated, _ = got.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
+	got = updated.(Model)
+	if got.settings.Theme != "ansi" {
+		t.Fatalf("theme = %s", got.settings.Theme)
+	}
+	updated, command := got.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	if updated.(Model).mode != modeNormal || command == nil {
+		t.Fatal("settings were not saved")
+	}
+}
+
+func TestThemeChangesSemanticPalette(t *testing.T) {
+	model := testModel()
+	model.config.Theme = "dracula"
+	if model.palette().Accent != "#ff79c6" || model.palette().Success != "#50fa7b" {
+		t.Fatalf("unexpected Dracula palette: %#v", model.palette())
+	}
+}
+
+func TestIconModeChangesRenderedLifecycleGlyph(t *testing.T) {
+	model := testModel()
+	pr := domain.PullRequest{State: domain.StateMerged}
+	model.config.IconMode = "nerd"
+	nerd := ansi.Strip(model.stateIcon(pr))
+	model.config.IconMode = "ascii"
+	plain := ansi.Strip(model.stateIcon(pr))
+	if nerd == plain || plain != "M" {
+		t.Fatalf("icon mode did not change glyph: nerd=%q ascii=%q", nerd, plain)
+	}
+}
+
+func TestListColumnsAreAbsoluteAndLeaveDescriptionSpace(t *testing.T) {
+	comments, checks, updated := listColumns(100)
+	if comments != 79 || checks != 86 || updated != 93 {
+		t.Fatalf("columns = %d, %d, %d", comments, checks, updated)
+	}
+	if comments <= 4 || checks-comments < 7 || updated-checks < 7 {
+		t.Fatalf("invalid columns = %d, %d, %d", comments, checks, updated)
+	}
+}
+
+func TestRefreshCoalesces(t *testing.T) {
+	model := testModel()
+	model.refreshing = true
+	if command := model.beginRefresh(); command != nil {
+		t.Fatal("in-flight refresh started another command")
+	}
+	if !model.refreshQueued {
+		t.Fatal("manual refresh was not coalesced")
+	}
+}
+
+func TestSidebarTogglePreservesSelectionAndRepairsFocus(t *testing.T) {
+	model := testModel()
+	model.selected[domain.TabMine] = 1
+	model.feedVisible = true
+	model.focus = 2
+	updated, _ := model.updateNormal(key("z"))
+	got := updated.(Model)
+	if got.feedVisible {
+		t.Fatal("sidebar remained visible")
+	}
+	if got.focus != 0 {
+		t.Fatalf("focus = %d, want list", got.focus)
+	}
+	if got.selected[domain.TabMine] != 1 {
+		t.Fatal("selection changed")
+	}
+}
+
+func TestFocusTraversalUsesVisiblePanesOnly(t *testing.T) {
+	model := testModel()
+	model.previewVisible = false
+	model.feedVisible = false
+	model.focus = 0
+	model.cycleFocus(1)
+	if model.focus != 0 {
+		t.Fatalf("focus moved to hidden pane: %d", model.focus)
+	}
+	model.feedVisible = true
+	model.cycleFocus(1)
+	if model.focus != 2 {
+		t.Fatalf("focus = %d, want visible feed", model.focus)
+	}
+}
+
+func TestArrowsSwitchPRTabsAndTabMovesFocus(t *testing.T) {
+	model := testModel()
+	updated, _ := model.updateNormal(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
+	got := updated.(Model)
+	if got.tab != domain.TabMine || got.focus != 1 {
+		t.Fatalf("tab = %v focus = %d, want My PRs with preview focused", got.tab, got.focus)
+	}
+	updated, _ = got.updateNormal(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
+	got = updated.(Model)
+	if got.tab != domain.TabReview || got.focus != 1 {
+		t.Fatalf("tab = %v focus = %d, want review requested with focus kept", got.tab, got.focus)
+	}
+	updated, _ = got.updateNormal(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab, Mod: tea.ModShift}))
+	if updated.(Model).focus != 0 {
+		t.Fatalf("shift+tab focus = %d, want PR list", updated.(Model).focus)
+	}
+}
+
+func TestViewUsesAlternateScreen(t *testing.T) {
+	model := testModel()
+	if !model.View().AltScreen {
+		t.Fatal("dashboard did not request alternate-screen mode")
+	}
+}
+
+func TestAcknowledgeAllRequiresConfirmation(t *testing.T) {
+	model := testModel()
+	model.store.Activities = []domain.Activity{{ID: "one"}}
+	updated, _ := model.updateNormal(tea.KeyPressMsg(tea.Key{Code: 'A', Text: "A"}))
+	pending := updated.(Model)
+	if pending.mode != modeConfirmAll || pending.store.Activities[0].Read {
+		t.Fatal("activity was acknowledged without confirmation")
+	}
+	confirmed, _ := pending.Update(tea.KeyPressMsg(tea.Key{Code: 'y', Text: "y"}))
+	if !confirmed.(Model).store.Activities[0].Read {
+		t.Fatal("confirmation did not acknowledge activity")
+	}
+}
+
+func TestRefreshKeepsSelectionByNodeID(t *testing.T) {
+	model := testModel()
+	model.selected[domain.TabMine] = 1
+	selected, _ := model.selectedPR()
+	first := model.store.Entities[model.store.Tabs[domain.TabMine][0]]
+	discovery := ghapi.TabDiscovery{Items: []domain.PullRequest{selected, first}, Total: 2}
+	model.refreshing = true
+	model.generation = 3
+	model.refreshOrder = []domain.Tab{domain.TabMine}
+	updated, _ := model.Update(refreshTabResultMsg{generation: 3, tab: domain.TabMine, result: discovery})
+	got := updated.(Model)
+	pr, ok := got.selectedPR()
+	if !ok || pr.Key != selected.Key {
+		t.Fatalf("selection changed to %#v", pr.Key)
+	}
+}
+
+func TestRefreshRendersCurrentTabBeforeRemainingTabs(t *testing.T) {
+	model := Model{
+		config:       config.Default(),
+		store:        store.New(domain.Account{Host: "github.com", Login: "me"}),
+		tab:          domain.TabMine,
+		refreshing:   true,
+		generation:   1,
+		refreshOrder: []domain.Tab{domain.TabMine, domain.TabReview},
+	}
+	pr := domain.PullRequest{
+		Key:        domain.PRKey{Host: "github.com", NodeID: "one"},
+		Repository: "acme/api", Number: 1, Title: "Visible immediately",
+		State: domain.StateOpen, UpdatedAt: time.Now(),
+	}
+	updated, command := model.Update(refreshTabResultMsg{
+		generation: 1,
+		tab:        domain.TabMine,
+		result:     ghapi.TabDiscovery{Items: []domain.PullRequest{pr}, Total: 1},
+	})
+	got := updated.(Model)
+	if command == nil {
+		t.Fatal("remaining tab refresh was not scheduled")
+	}
+	if len(got.filtered(domain.TabMine)) != 1 {
+		t.Fatal("current tab result was not rendered immediately")
+	}
+	if !got.refreshing || got.store.Baseline {
+		t.Fatal("initial baseline completed before all tabs loaded")
+	}
+}
+
+func TestMouseSelectsRowsAndTabs(t *testing.T) {
+	model := testModel()
+	if model.View().MouseMode != tea.MouseModeCellMotion {
+		t.Fatal("mouse mode not enabled")
+	}
+	lines := strings.Split(ansi.Strip(model.View().Content), "\n")
+	target := -1
+	for y, line := range lines {
+		if strings.Contains(line, "Three") {
+			target = y
+			break
+		}
+	}
+	keys := model.filtered(model.tab)
+	want := -1
+	for index, key := range keys {
+		if model.store.Entities[key].Title == "Three" {
+			want = index
+		}
+	}
+	updated, _ := model.Update(tea.MouseClickMsg(tea.Mouse{X: 5, Y: target, Button: tea.MouseLeft}))
+	if got := updated.(Model).selected[model.tab]; got != want {
+		t.Fatalf("clicked row selected %d, want %d", got, want)
+	}
+	updated, _ = model.Update(tea.MouseWheelMsg(tea.Mouse{Button: tea.MouseWheelDown}))
+	if got := updated.(Model).selected[model.tab]; got != 1 {
+		t.Fatalf("wheel selected %d, want 1", got)
+	}
+	tabX := strings.Index(lines[0], tabLabel(domain.TabReview))
+	updated, _ = model.Update(tea.MouseClickMsg(tea.Mouse{X: tabX, Y: 0, Button: tea.MouseLeft}))
+	if got := updated.(Model).tab; got != domain.TabReview {
+		t.Fatalf("clicked tab = %v, want review", got)
+	}
+}
+
+func TestMouseControlsSettingsAndFeed(t *testing.T) {
+	model := testModel()
+	model.mode = modeSettings
+	model.settings = ui.NewSettings(model.config, model.width, model.height)
+	lines := strings.Split(ansi.Strip(model.View().Content), "\n")
+	themeY := -1
+	for y, line := range lines {
+		if strings.Contains(line, "Color scheme") {
+			themeY = y
+		}
+	}
+	updated, _ := model.Update(tea.MouseClickMsg(tea.Mouse{X: 3, Y: themeY, Button: tea.MouseLeft}))
+	got := updated.(Model)
+	if got.settings.Cursor != 4 {
+		t.Fatalf("settings cursor = %d, want 4", got.settings.Cursor)
+	}
+	updated, _ = got.Update(tea.MouseClickMsg(tea.Mouse{X: 3, Y: themeY, Button: tea.MouseLeft}))
+	if updated.(Model).settings.Theme == model.config.Theme {
+		t.Fatal("clicking the selected setting did not change its value")
+	}
+	updated, _ = got.Update(tea.MouseWheelMsg(tea.Mouse{Button: tea.MouseWheelUp}))
+	if updated.(Model).settings.Cursor != 3 {
+		t.Fatal("wheel did not move settings cursor")
+	}
+
+	model = testModel()
+	model.feedVisible = true
+	pr := model.store.Tabs[domain.TabMine][0]
+	model.store.Activities = []domain.Activity{
+		{ID: "a", PR: pr, Summary: "first event", DetectedAt: time.Now()},
+		{ID: "b", PR: pr, Summary: "second event", DetectedAt: time.Now().Add(-time.Hour)},
+	}
+	lines = strings.Split(ansi.Strip(model.View().Content), "\n")
+	eventY := -1
+	for y, line := range lines {
+		if strings.Contains(line, "second event") {
+			eventY = y
+		}
+	}
+	updated, _ = model.Update(tea.MouseClickMsg(tea.Mouse{X: 3, Y: eventY, Button: tea.MouseLeft}))
+	got = updated.(Model)
+	if event, ok := got.selectedActivity(); !ok || event.ID != "b" || got.focus != 2 {
+		t.Fatalf("clicked activity = %+v focus %d", event, got.focus)
+	}
+}
+
+func TestPRRowAlignsCursorAndValuesOnMiddleLine(t *testing.T) {
+	model := testModel()
+	lines := strings.Split(ansi.Strip(model.listView(40, 80)), "\n")
+	if len(lines) < 3 {
+		t.Fatalf("rendered %d lines", len(lines))
+	}
+	first, second, third := lines[0], lines[1], lines[2]
+	if strings.Contains(first, "›") || !strings.HasPrefix(second, "›") || strings.Contains(third, "›") {
+		t.Fatalf("cursor not on middle line:\n%s\n%s\n%s", first, second, third)
+	}
+	if !strings.Contains(third, "main ← feature/") {
+		t.Fatalf("branch line missing: %q", third)
+	}
+	if !strings.Contains(second, "0s") || strings.Contains(first, "0s") {
+		t.Fatalf("column values not on middle line:\n%s\n%s", first, second)
+	}
+	t.Logf("\n%s\n%s\n%s\n%s", first, second, third, lines[3])
+}
+
+func TestUnreadCommentShowsDotAndHighlightsCommentColumn(t *testing.T) {
+	model := testModel()
+	key := model.filtered(model.tab)[0]
+	pr := model.store.Entities[key]
+	pr.ConversationComments = 3
+	model.store.Entities[key] = pr
+	model.store.Activities = []domain.Activity{{ID: "c", PR: key, Kind: domain.ActivityComment, DetectedAt: time.Now()}}
+	lines := strings.Split(model.listView(40, 80), "\n")
+	if !strings.Contains(ansi.Strip(lines[1]), "●") || strings.Contains(ansi.Strip(lines[1]), "*") {
+		t.Fatalf("unread dot missing on middle line: %q", ansi.Strip(lines[1]))
+	}
+	accent := lipgloss.NewStyle().Foreground(themeColor(model.palette().Accent)).Bold(true).Render("3")
+	if !strings.Contains(lines[1], accent) {
+		t.Fatalf("comment count not highlighted with accent: %q", lines[1])
+	}
+}
+
+func TestAuthorHiddenOnlyInMyPRs(t *testing.T) {
+	model := testModel()
+	for key, pr := range model.store.Entities {
+		pr.Author = "someone"
+		model.store.Entities[key] = pr
+	}
+	model.store.Tabs[domain.TabReview] = model.store.Tabs[domain.TabMine]
+	if strings.Contains(ansi.Strip(model.listView(40, 80)), "@someone") {
+		t.Fatal("author shown in My PRs")
+	}
+	model.tab = domain.TabReview
+	if !strings.Contains(ansi.Strip(model.listView(40, 80)), "@someone") {
+		t.Fatal("author missing outside My PRs")
+	}
+}
+
+func TestGGAndGJumpToTopAndBottom(t *testing.T) {
+	model := testModel()
+	g := tea.KeyPressMsg(tea.Key{Code: 'g', Text: "g"})
+	shiftG := tea.KeyPressMsg(tea.Key{Code: 'G', Text: "G"})
+	last := len(model.filtered(model.tab)) - 1
+
+	updated, _ := model.Update(shiftG)
+	model = updated.(Model)
+	if model.selected[model.tab] != last {
+		t.Fatalf("G selected %d, want %d", model.selected[model.tab], last)
+	}
+	updated, _ = model.Update(g)
+	model = updated.(Model)
+	if model.selected[model.tab] != last {
+		t.Fatal("single g moved the selection")
+	}
+	updated, _ = model.Update(g)
+	model = updated.(Model)
+	if model.selected[model.tab] != 0 {
+		t.Fatalf("gg selected %d, want 0", model.selected[model.tab])
+	}
+
+	updated, _ = model.Update(shiftG)
+	model = updated.(Model)
+	updated, _ = model.Update(g)
+	updated, _ = updated.(Model).Update(tea.KeyPressMsg(tea.Key{Code: 'k', Text: "k"}))
+	updated, _ = updated.(Model).Update(g)
+	if got := updated.(Model).selected[model.tab]; got != last-1 {
+		t.Fatalf("g k g jumped to %d, want %d", got, last-1)
+	}
+
+	model.mode = modeSettings
+	model.settings = ui.NewSettings(model.config, model.width, model.height)
+	updated, _ = model.Update(shiftG)
+	if updated.(Model).settings.Cursor != 4 {
+		t.Fatal("G did not move settings cursor to bottom")
+	}
+	updated, _ = updated.(Model).Update(g)
+	updated, _ = updated.(Model).Update(g)
+	if updated.(Model).settings.Cursor != 0 {
+		t.Fatal("gg did not move settings cursor to top")
+	}
+}
+
+func TestViewHasNoStandaloneNumberColumn(t *testing.T) {
+	model := testModel()
+	model.width, model.height = 120, 30
+	view := ansi.Strip(model.View().Content)
+	if strings.Contains(view, "│ # │") || strings.Contains(view, " PR# ") {
+		t.Fatal("standalone number column found")
+	}
+}
+
+func TestDashboardHasNoHeaderAndStaysInsideTerminal(t *testing.T) {
+	model := testModel()
+	model.width, model.height = 100, 24
+	view := strings.TrimSuffix(model.View().Content, "\n")
+	if strings.Contains(view, "GitHub Activity") || strings.Contains(view, "@me · github.com") {
+		t.Fatal("removed dashboard header is still rendered")
+	}
+	lines := strings.Split(view, "\n")
+	if len(lines) > model.height {
+		t.Fatalf("view height = %d, terminal height = %d", len(lines), model.height)
+	}
+	for index, line := range lines {
+		if width := ansi.StringWidth(line); width > model.width {
+			t.Fatalf("line %d width = %d, terminal width = %d: %q", index+1, width, model.width, line)
+		}
+	}
+}
+
+func testModel() Model {
+	account := domain.Account{Host: "github.com", Login: "me"}
+	state := store.New(account)
+	now := time.Now()
+	values := []domain.PullRequest{
+		{Key: domain.PRKey{Host: "github.com", NodeID: "one"}, Repository: "acme/api", Number: 42, Title: "One", HeadBranch: "feature/one", BaseBranch: "main", State: domain.StateOpen, UpdatedAt: now},
+		{Key: domain.PRKey{Host: "github.com", NodeID: "two"}, Repository: "other/api", Number: 42, Title: "Two", HeadBranch: "feature/two", BaseBranch: "main", State: domain.StateOpen, UpdatedAt: now},
+		{Key: domain.PRKey{Host: "github.com", NodeID: "three"}, Repository: "acme/web", Number: 142, Title: "Three", HeadBranch: "feature/three", BaseBranch: "main", State: domain.StateOpen, UpdatedAt: now},
+	}
+	discovery := ghapi.Discovery{FinishedAt: now}
+	discovery.ByTab[domain.TabMine] = values
+	discovery.Total[domain.TabMine] = len(values)
+	state.Apply(discovery, now)
+	return Model{config: config.Default(), store: state, tab: domain.TabMine, previewVisible: true, width: 120, height: 30}
+}
+
+func key(value string) tea.KeyPressMsg {
+	switch value {
+	case "z":
+		return tea.KeyPressMsg(tea.Key{Code: 'z', Text: "z"})
+	default:
+		return tea.KeyPressMsg(tea.Key{Text: value})
+	}
+}

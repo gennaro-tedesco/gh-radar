@@ -1,0 +1,54 @@
+// Package app defines the Bubble Tea root model and typed messages.
+// FEATURE: Application Runtime
+package app
+
+import (
+	"time"
+
+	"github.com/gennaro-tedesco/gh-glance/internal/config"
+	"github.com/gennaro-tedesco/gh-glance/internal/domain"
+	ghapi "github.com/gennaro-tedesco/gh-glance/internal/github"
+	"github.com/gennaro-tedesco/gh-glance/internal/store"
+)
+
+type identityLoadedMsg struct {
+	account domain.Account
+	err     error
+}
+
+type organizationsLoadedMsg struct {
+	values []domain.Organization
+	err    error
+}
+
+type refreshTabResultMsg struct {
+	generation uint64
+	tab        domain.Tab
+	result     ghapi.TabDiscovery
+	err        error
+}
+
+type detailLoadedMsg struct {
+	generation uint64
+	items      []domain.PullRequest
+	err        error
+}
+
+type cacheLoadedMsg struct {
+	state store.State
+	err   error
+}
+
+type cacheSavedMsg struct{ err error }
+
+type configSavedMsg struct {
+	value config.Config
+	err   error
+}
+
+type browserOpenedMsg struct{ err error }
+
+type tickMsg struct {
+	generation uint64
+	at         time.Time
+}
