@@ -430,11 +430,6 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeSearch
 	case "r":
 		return m, m.beginRefresh()
-	case "z":
-		m.feedVisible = !m.feedVisible
-		if !m.feedVisible && m.focus == 2 {
-			m.focus = 0
-		}
 	case "p":
 		m.previewVisible = !m.previewVisible
 		if !m.previewVisible && m.focus == 1 {
@@ -449,27 +444,15 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.settings = ui.NewSettings(m.config, m.width, m.height)
 		return m, nil
 	case "a":
-		if m.focus == 2 {
-			if event, ok := m.selectedActivity(); ok {
-				m.store.Acknowledge(event.ID)
-			}
-		} else if pr, ok := m.selectedPR(); ok {
-			m.store.AcknowledgePR(pr.Key)
+		if pr, ok := m.selectedPR(); ok {
+			m.store.TogglePR(pr.Key)
 		}
 		return m, m.persist()
 	case "A":
 		m.mode = modeConfirmAll
 	case "enter":
-		if m.focus == 2 {
-			m.selectActivity()
-			return m, nil
-		}
 		if pr, ok := m.selectedPR(); ok {
 			return m, openURL(pr.URL)
-		}
-	case "o":
-		if event, ok := m.selectedActivity(); ok && m.focus == 2 {
-			return m, openURL(event.URL)
 		}
 	case "esc":
 		m.filters[m.tab] = ""
@@ -549,10 +532,6 @@ func (m *Model) selectRowAt(x, y int) {
 		}
 		return
 	}
-	if m.feedVisible {
-		m.selectActivityAt(y-bodyTop, bodyHeight)
-		return
-	}
 	filterHeight := lipgloss.Height(m.filterView(leftWidth))
 	listTop := bodyTop + filterHeight + 2
 	keys := m.filtered(m.tab)
@@ -583,19 +562,6 @@ func (m *Model) selectPreviewLabelAt(x, y, width int) {
 	}
 }
 
-func (m *Model) selectActivityAt(y, bodyHeight int) {
-	events := m.store.SortedActivities()
-	if y < 2 || len(events) == 0 {
-		return
-	}
-	visible := max(1, (bodyHeight-2)/2)
-	start := windowStart(min(m.activity, len(events)-1), visible)
-	row := (y - 2) / 2
-	if row < visible && start+row < len(events) {
-		m.activity, m.focus = start+row, 2
-	}
-}
-
 func (m *Model) selectPreviewSection(section int) {
 	m.previewSection = min(max(0, section), len(previewSections)-1)
 	m.previewScroll = 0
@@ -622,13 +588,6 @@ func (m *Model) jump(bottom bool) {
 		m.scrollPreview(delta)
 		return
 	}
-	if m.focus == 2 {
-		m.activity = 0
-		if bottom {
-			m.activity = max(0, len(m.store.Activities)-1)
-		}
-		return
-	}
 	m.selected[m.tab] = 0
 	if bottom {
 		m.selected[m.tab] = max(0, len(m.filtered(m.tab))-1)
@@ -640,10 +599,6 @@ func (m *Model) move(delta int) {
 		m.scrollPreview(delta)
 		return
 	}
-	if m.focus == 2 {
-		m.activity = min(max(0, m.activity+delta), max(0, len(m.store.Activities)-1))
-		return
-	}
 	keys := m.filtered(m.tab)
 	m.selected[m.tab] = min(max(0, m.selected[m.tab]+delta), max(0, len(keys)-1))
 }
@@ -653,9 +608,6 @@ func (m *Model) cycleFocus(delta int) {
 	if m.previewVisible {
 		focuses = append(focuses, 1)
 	}
-	if m.feedVisible {
-		focuses = append(focuses, 2)
-	}
 	current := 0
 	for index, focus := range focuses {
 		if focus == m.focus {
@@ -664,25 +616,6 @@ func (m *Model) cycleFocus(delta int) {
 		}
 	}
 	m.focus = focuses[(current+delta+len(focuses))%len(focuses)]
-}
-
-func (m *Model) selectActivity() {
-	event, ok := m.selectedActivity()
-	if !ok {
-		return
-	}
-	m.selectPreviewSection(2)
-	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
-		for _, key := range m.filtered(tab) {
-			if key == event.PR {
-				m.tab = tab
-				m.reconcile(key)
-				m.focus = 1
-				return
-			}
-		}
-	}
-	m.focus = 1
 }
 
 func (m Model) persist() tea.Cmd {

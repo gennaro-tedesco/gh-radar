@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"maps"
-	"sort"
 	"time"
 
 	"github.com/gennaro-tedesco/gh-glance/internal/domain"
@@ -58,8 +57,6 @@ func (s *State) Apply(discovery ghapi.Discovery, now time.Time) {
 		if s.Baseline {
 			if exists {
 				s.diff(previous, current, now)
-			} else if current.State == domain.StateOpen {
-				s.emit(current, domain.ActivityNewPR, "", "", "New pull request discovered", current.URL, nil, now)
 			}
 		}
 		s.Entities[key] = current
@@ -124,15 +121,6 @@ func (s *State) detectMembershipChanges(memberships [domain.TabCount][]domain.PR
 	for key := range oldReview {
 		if pr := s.Entities[key]; !newReview[key] && pr.State == domain.StateOpen {
 			s.emit(pr, domain.ActivityRequest, key.NodeID, "", "Review request no longer current", pr.URL, nil, now)
-		}
-	}
-	oldMentions := keySet(s.Tabs[domain.TabMentions])
-	for _, key := range memberships[domain.TabMentions] {
-		if !oldMentions[key] {
-			if _, existed := s.Entities[key]; existed && incoming[key].State == domain.StateOpen {
-				pr := incoming[key]
-				s.emit(pr, domain.ActivityNewPR, key.NodeID, "", "Mention discovered", pr.URL, nil, now)
-			}
 		}
 	}
 }
@@ -277,6 +265,30 @@ func (s *State) AcknowledgePR(key domain.PRKey) {
 	}
 }
 
+func (s *State) TogglePR(key domain.PRKey) {
+	hasUnread := false
+	for _, event := range s.Activities {
+		if event.PR == key && event.Kind != domain.ActivityNewPR && !event.Read {
+			hasUnread = true
+			break
+		}
+	}
+	if hasUnread {
+		s.AcknowledgePR(key)
+		return
+	}
+	latest := -1
+	for index, event := range s.Activities {
+		if event.PR == key && event.Kind != domain.ActivityNewPR &&
+			(latest == -1 || event.DetectedAt.After(s.Activities[latest].DetectedAt)) {
+			latest = index
+		}
+	}
+	if latest >= 0 {
+		s.Activities[latest].Read = false
+	}
+}
+
 func (s *State) AcknowledgeAll() {
 	for index := range s.Activities {
 		s.Activities[index].Read = true
@@ -345,12 +357,6 @@ func lifecycleTime(pr domain.PullRequest) *time.Time {
 		return pr.ClosedAt
 	}
 	return nil
-}
-
-func (s State) SortedActivities() []domain.Activity {
-	result := append([]domain.Activity(nil), s.Activities...)
-	sort.SliceStable(result, func(i, j int) bool { return result[i].DetectedAt.After(result[j].DetectedAt) })
-	return result
 }
 
 func (s *State) SetDescriptions(bodies map[domain.PRKey]string) {

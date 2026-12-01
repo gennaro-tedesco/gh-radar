@@ -136,37 +136,18 @@ func TestRefreshCoalesces(t *testing.T) {
 	}
 }
 
-func TestSidebarTogglePreservesSelectionAndRepairsFocus(t *testing.T) {
-	model := testModel()
-	model.selected[domain.TabMine] = 1
-	model.feedVisible = true
-	model.focus = 2
-	updated, _ := model.updateNormal(key("z"))
-	got := updated.(Model)
-	if got.feedVisible {
-		t.Fatal("sidebar remained visible")
-	}
-	if got.focus != 0 {
-		t.Fatalf("focus = %d, want list", got.focus)
-	}
-	if got.selected[domain.TabMine] != 1 {
-		t.Fatal("selection changed")
-	}
-}
-
 func TestFocusTraversalUsesVisiblePanesOnly(t *testing.T) {
 	model := testModel()
 	model.previewVisible = false
-	model.feedVisible = false
 	model.focus = 0
 	model.cycleFocus(1)
 	if model.focus != 0 {
 		t.Fatalf("focus moved to hidden pane: %d", model.focus)
 	}
-	model.feedVisible = true
+	model.previewVisible = true
 	model.cycleFocus(1)
-	if model.focus != 2 {
-		t.Fatalf("focus = %d, want visible feed", model.focus)
+	if model.focus != 1 {
+		t.Fatalf("focus = %d, want visible preview", model.focus)
 	}
 }
 
@@ -364,7 +345,7 @@ func TestMouseSelectsRowsAndTabs(t *testing.T) {
 	}
 }
 
-func TestMouseControlsSettingsAndFeed(t *testing.T) {
+func TestMouseControlsSettings(t *testing.T) {
 	model := testModel()
 	model.mode = modeSettings
 	model.settings = ui.NewSettings(model.config, model.width, model.height)
@@ -387,26 +368,6 @@ func TestMouseControlsSettingsAndFeed(t *testing.T) {
 	updated, _ = got.Update(tea.MouseWheelMsg(tea.Mouse{Button: tea.MouseWheelUp}))
 	if updated.(Model).settings.Cursor != 3 {
 		t.Fatal("wheel did not move settings cursor")
-	}
-
-	model = testModel()
-	model.feedVisible = true
-	pr := model.store.Tabs[domain.TabMine][0]
-	model.store.Activities = []domain.Activity{
-		{ID: "a", PR: pr, Summary: "first event", DetectedAt: time.Now()},
-		{ID: "b", PR: pr, Summary: "second event", DetectedAt: time.Now().Add(-time.Hour)},
-	}
-	lines = strings.Split(ansi.Strip(model.View().Content), "\n")
-	eventY := -1
-	for y, line := range lines {
-		if strings.Contains(line, "second event") {
-			eventY = y
-		}
-	}
-	updated, _ = model.Update(tea.MouseClickMsg(tea.Mouse{X: 3, Y: eventY, Button: tea.MouseLeft}))
-	got = updated.(Model)
-	if event, ok := got.selectedActivity(); !ok || event.ID != "b" || got.focus != 2 {
-		t.Fatalf("clicked activity = %+v focus %d", event, got.focus)
 	}
 }
 
@@ -443,6 +404,19 @@ func TestUnreadCommentShowsDotAndHighlightsCommentColumn(t *testing.T) {
 	accent := lipgloss.NewStyle().Foreground(themeColor(model.palette().Accent)).Bold(true).Render("3")
 	if !strings.Contains(lines[1], accent) {
 		t.Fatalf("comment count not highlighted with accent: %q", lines[1])
+	}
+}
+
+func TestDiscoveryActivityDoesNotMarkPRUnread(t *testing.T) {
+	model := testModel()
+	key := model.store.Tabs[domain.TabMine][0]
+	model.store.Activities = []domain.Activity{{
+		ID: "discovery", PR: key, Kind: domain.ActivityNewPR, DetectedAt: time.Now(),
+	}}
+
+	latest, kinds := model.unreadActivity(key)
+	if latest != "" || len(kinds) != 0 {
+		t.Fatalf("discovery activity marked PR unread: latest=%q kinds=%#v", latest, kinds)
 	}
 }
 
@@ -560,6 +534,31 @@ func TestPreviewActivityListsOnlyCommentsApprovalsAndClosing(t *testing.T) {
 	}
 }
 
+func TestPreviewActivitySeparatesUnreadEventsFromHistory(t *testing.T) {
+	model := testModel()
+	key := model.store.Tabs[domain.TabMine][0]
+	pr := model.store.Entities[key]
+	pr.CommentSnapshots = []domain.CommentSnapshot{{
+		ID: "comment", Actor: "reviewer", Body: "history", UpdatedAt: time.Now().Add(-time.Hour),
+	}}
+	model.store.Activities = []domain.Activity{{
+		ID: "check", PR: key, Kind: domain.ActivityCheck, Summary: "Checks failing: build", DetectedAt: time.Now(),
+	}}
+
+	text := ansi.Strip(strings.Join(model.previewActivity(pr, 60), "\n"))
+	for _, want := range []string{"New activity", "Checks failing: build", "────", "History", "@reviewer commented"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("activity preview missing %q:\n%s", want, text)
+		}
+	}
+
+	model.store.TogglePR(key)
+	text = ansi.Strip(strings.Join(model.previewActivity(pr, 60), "\n"))
+	if strings.Contains(text, "New activity") || strings.Contains(text, "History") || strings.Contains(text, "────") {
+		t.Fatalf("read activity still separated from history:\n%s", text)
+	}
+}
+
 func TestClosedByIsLookedUpOnceWhenPreviewingClosedPR(t *testing.T) {
 	model := testModel()
 	model.client = &ghapi.Client{}
@@ -666,6 +665,26 @@ func TestRenderMarkdownFormatsBody(t *testing.T) {
 		if ansi.StringWidth(line) > 40 {
 			t.Fatalf("line exceeds width: %q", ansi.Strip(line))
 		}
+	}
+}
+
+func TestPreviewOverflowDoesNotMutateMarkdownCache(t *testing.T) {
+	model := testModel()
+	key := model.filtered(model.tab)[0]
+	body := strings.Repeat("A distinct line of cached Markdown.\n", 50)
+	model.store.SetDescriptions(map[domain.PRKey]string{key: body})
+	width, height := model.previewSize()
+	before := strings.Join(renderMarkdown(body, width, false), "\n")
+
+	for scroll := range 10 {
+		model.previewScrollKey = key
+		model.previewScroll = scroll
+		model.previewView(width, height)
+	}
+
+	after := strings.Join(renderMarkdown(body, width, false), "\n")
+	if after != before {
+		t.Fatal("preview overflow markers mutated cached Markdown")
 	}
 }
 

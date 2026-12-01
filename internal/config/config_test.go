@@ -41,6 +41,17 @@ func TestLoadMissingUsesDefaults(t *testing.T) {
 	}
 }
 
+func TestPathUsesXDGConfigHome(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "/custom/config")
+	path, err := Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path != "/custom/config/gh-glance/config.json" {
+		t.Fatalf("path = %q", path)
+	}
+}
+
 func TestInvalidConfigIsNotSilentlyReplaced(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {

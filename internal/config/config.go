@@ -21,7 +21,6 @@ type Config struct {
 	IconMode                    string `json:"iconMode"`
 	Theme                       string `json:"theme"`
 	ShowPreview                 bool   `json:"showPreview"`
-	ShowActivityFeed            bool   `json:"showActivityFeed"`
 	OrganizationRefreshInterval string `json:"organizationRefreshInterval"`
 }
 
@@ -77,9 +76,16 @@ func ValidTheme(value string) bool {
 }
 
 func Path() (string, error) {
-	root, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
+	root := os.Getenv("XDG_CONFIG_HOME")
+	if root == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		root = filepath.Join(home, ".config")
+	}
+	if !filepath.IsAbs(root) {
+		return "", errors.New("XDG_CONFIG_HOME must be an absolute path")
 	}
 	return filepath.Join(root, "gh-glance", "config.json"), nil
 }

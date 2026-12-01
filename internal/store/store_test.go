@@ -26,6 +26,19 @@ func TestBaselineDoesNotFloodAndOverlapSharesEntity(t *testing.T) {
 	}
 }
 
+func TestNewPullRequestsDoNotCreateActivity(t *testing.T) {
+	now := time.Now()
+	state := New(domain.Account{Host: "github.com", Login: "me"})
+	state.Apply(ghapi.Discovery{FinishedAt: now}, now)
+
+	pr := samplePR(now.Add(time.Minute))
+	state.Apply(discovery(pr, pr.UpdatedAt), pr.UpdatedAt)
+
+	if len(state.Activities) != 0 {
+		t.Fatalf("new pull request created activity: %#v", state.Activities)
+	}
+}
+
 func TestDiffDetectsCountChangeAndRepeatedTransitions(t *testing.T) {
 	now := time.Now()
 	pr := samplePR(now)
@@ -98,6 +111,26 @@ func TestAcknowledgeUpdatesEveryTab(t *testing.T) {
 	state.AcknowledgePR(pr.Key)
 	if state.UnreadEvents() != 0 {
 		t.Fatal("acknowledgement did not clear shared events")
+	}
+}
+
+func TestTogglePRMarksAllReadThenLatestUnread(t *testing.T) {
+	now := time.Now()
+	key := samplePR(now).Key
+	state := New(domain.Account{Host: "github.com", Login: "me"})
+	state.Activities = []domain.Activity{
+		{ID: "latest", PR: key, Kind: domain.ActivityComment, DetectedAt: now},
+		{ID: "older", PR: key, Kind: domain.ActivityReview, DetectedAt: now.Add(-time.Minute)},
+		{ID: "discovery", PR: key, Kind: domain.ActivityNewPR, DetectedAt: now.Add(time.Minute)},
+	}
+
+	state.TogglePR(key)
+	if state.UnreadEvents() != 0 {
+		t.Fatal("toggle did not mark PR activity read")
+	}
+	state.TogglePR(key)
+	if state.Activities[0].Read || !state.Activities[1].Read || !state.Activities[2].Read {
+		t.Fatalf("toggle did not restore only latest eligible activity: %#v", state.Activities)
 	}
 }
 

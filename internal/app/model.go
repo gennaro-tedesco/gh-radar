@@ -39,7 +39,6 @@ type Model struct {
 	tab                 domain.Tab
 	selected            [domain.TabCount]int
 	filters             [domain.TabCount]string
-	activity            int
 	pendingG            bool
 	details             map[domain.PRKey]domain.PullRequest
 	closedByRequested   map[domain.PRKey]bool
@@ -47,7 +46,6 @@ type Model struct {
 	previewSection      int
 	previewScroll       int
 	previewScrollKey    domain.PRKey
-	feedVisible         bool
 	previewVisible      bool
 	showAllStates       bool
 	focus               int
@@ -75,8 +73,8 @@ type Model struct {
 func New(client *ghapi.Client, value config.Config, configPath string, noCache bool) Model {
 	return Model{
 		client: client, config: value, configPath: configPath, noCache: noCache,
-		feedVisible: value.ShowActivityFeed, previewVisible: value.ShowPreview,
-		width: 100, height: 30, status: "Loading identity…",
+		previewVisible: value.ShowPreview,
+		width:          100, height: 30, status: "Loading identity…",
 		spinner: spinner.New(spinner.WithSpinner(spinner.Dot), spinner.WithStyle(lipgloss.NewStyle().Foreground(themeColor(palettes[value.Theme].Accent)))),
 	}
 }
@@ -135,15 +133,6 @@ func (m Model) selectedPR() (domain.PullRequest, bool) {
 	index := min(max(0, m.selected[m.tab]), len(keys)-1)
 	value, exists := m.store.Entities[keys[index]]
 	return value, exists
-}
-
-func (m Model) selectedActivity() (domain.Activity, bool) {
-	activities := m.store.SortedActivities()
-	if len(activities) == 0 {
-		return domain.Activity{}, false
-	}
-	index := min(max(0, m.activity), len(activities)-1)
-	return activities[index], true
 }
 
 func (m Model) interval() time.Duration {

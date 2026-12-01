@@ -1,10 +1,11 @@
-// Package app renders adaptive dashboard, feed, preview, settings, and account views.
+// Package app renders adaptive dashboard, preview, settings, and account views.
 // FEATURE: Terminal Dashboard
 package app
 
 import (
 	"fmt"
 	"image/color"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -47,9 +48,6 @@ func (m Model) dashboardView() string {
 	footer := m.footerView()
 	leftWidth, previewWidth, gutterWidth, bodyHeight := m.paneSizes()
 	left := m.leftPaneView(leftWidth, bodyHeight)
-	if m.feedVisible {
-		left = m.activityPaneView(leftWidth, bodyHeight)
-	}
 	body := left
 	if m.previewVisible {
 		gutter := strings.Repeat(" ", gutterWidth)
@@ -151,12 +149,6 @@ func (m Model) leftPaneView(width, height int) string {
 	return fitBlock(filter+"\n"+header+"\n\n"+list, width, height)
 }
 
-func (m Model) activityPaneView(width, height int) string {
-	title := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#BFD7FF")).
-		Render(fmt.Sprintf("  Activity (%d)", m.store.UnreadEvents()))
-	return fitBlock(title+"\n"+m.feedView(height-1, width), width, height)
-}
-
 func (m Model) listView(height, width int) string {
 	keys := m.filtered(m.tab)
 	if len(keys) == 0 {
@@ -252,49 +244,14 @@ func (m Model) columnHeaders() (comments, checks, updated string) {
 	return "", "", ""
 }
 
-func (m Model) feedView(height, width int) string {
-	events := m.store.SortedActivities()
-	if len(events) == 0 {
-		return "No activity yet.\nThe first refresh establishes a baseline."
-	}
-	lines := []string{fmt.Sprintf("%d unread", m.store.UnreadEvents())}
-	visible := max(1, (height-1)/2)
-	index := min(m.activity, len(events)-1)
-	start := windowStart(index, visible)
-	for row := start; row < len(events) && row < start+visible; row++ {
-		event := events[row]
-		pr := m.store.Entities[event.PR]
-		marker := " "
-		if !event.Read {
-			marker = m.unreadDot(event.Kind)
-		}
-		cursor := " "
-		if row == index {
-			cursor = ">"
-		}
-		first := fmt.Sprintf("%s%s %s #%d", cursor, marker, pr.Repository, pr.Number)
-		second := "   " + event.Summary
-		if row == index {
-			highlight := lipgloss.NewStyle().Foreground(themeColor(m.palette().Text)).Background(themeColor(m.palette().Highlight))
-			first = m.highlightLine(fitLine(first, width))
-			second = highlight.Render(fitLine(second, width))
-		}
-		lines = append(lines, first, second)
-	}
-	return strings.Join(lines, "\n")
-}
-
 func (m Model) previewView(width, height int) string {
 	pr, ok := m.selectedPR()
 	if !ok {
-		if event, found := m.selectedActivity(); found && m.focus == 1 {
-			return event.Summary
-		}
 		return "Select a pull request."
 	}
 	head, body, available := m.previewLayout(pr, width, height)
 	scroll := min(m.currentPreviewScroll(pr.Key), max(0, len(body)-available))
-	visible := body[scroll:min(len(body), scroll+available)]
+	visible := slices.Clone(body[scroll:min(len(body), scroll+available)])
 	if hidden := len(body) - scroll - available; hidden > 0 && len(visible) > 0 {
 		visible[len(visible)-1] = lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(fmt.Sprintf("↓ %d more lines", hidden+1))
 	}
@@ -532,12 +489,24 @@ func (m Model) activityEntries(pr domain.PullRequest) []activityEntry {
 
 func (m Model) previewActivity(pr domain.PullRequest, width int) []string {
 	entries := m.activityEntries(pr)
-	if len(entries) == 0 {
+	unread := m.unreadEvents(pr.Key)
+	if len(entries) == 0 && len(unread) == 0 {
 		return []string{lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render("No activity yet.")}
 	}
 	lines := make([]string, 0)
+	if len(unread) > 0 {
+		heading := lipgloss.NewStyle().Foreground(themeColor(m.palette().Accent)).Bold(true)
+		lines = append(lines, heading.Render("New activity"))
+		for _, event := range unread {
+			lines = append(lines, m.unreadDot(event.Kind)+" "+ansi.Truncate(event.Summary, max(1, width-2), "…"))
+		}
+		if len(entries) > 0 {
+			rule := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(strings.Repeat("─", width))
+			lines = append(lines, "", rule, lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render("History"))
+		}
+	}
 	for index, entry := range entries {
-		if index > 0 {
+		if index > 0 || len(unread) > 0 {
 			lines = append(lines, "")
 		}
 		lines = append(lines, ansi.Truncate(entry.header, width, "…"))
@@ -548,6 +517,19 @@ func (m Model) previewActivity(pr domain.PullRequest, width int) []string {
 		}
 	}
 	return lines
+}
+
+func (m Model) unreadEvents(key domain.PRKey) []domain.Activity {
+	events := make([]domain.Activity, 0)
+	for _, event := range m.store.Activities {
+		if event.PR == key && event.Kind != domain.ActivityNewPR && !event.Read {
+			events = append(events, event)
+		}
+	}
+	sort.SliceStable(events, func(i, j int) bool {
+		return events[i].DetectedAt.After(events[j].DetectedAt)
+	})
+	return events
 }
 
 func (m Model) footerView() string {
@@ -598,16 +580,14 @@ func (m Model) keysView() string {
 			{"Mouse", "click to select · wheel to scroll"},
 		}},
 		{"Actions", [][2]string{
-			{"Enter", "open PR in browser · in feed: go to PR"},
-			{"o", "open activity in browser (feed)"},
-			{"a", "mark selected as read"},
+			{"Enter", "open PR in browser"},
+			{"a", "mark selected PR as read"},
 			{"A", "mark everything as read"},
 			{"r", "refresh now"},
 		}},
 		{"View", [][2]string{
 			{"/", "filter · Esc clears"},
 			{"s", "open only / all states"},
-			{"z", "toggle activity feed"},
 			{"p", "toggle preview"},
 			{"?", "settings and help"},
 			{"q / Ctrl+c", "quit"},
@@ -656,7 +636,7 @@ func (m Model) unreadActivity(key domain.PRKey) (domain.ActivityKind, map[domain
 	var latest domain.Activity
 	kinds := make(map[domain.ActivityKind]bool)
 	for _, event := range m.store.Activities {
-		if event.PR != key || event.Read {
+		if event.PR != key || event.Read || event.Kind == domain.ActivityNewPR {
 			continue
 		}
 		kinds[event.Kind] = true
