@@ -378,7 +378,7 @@ func TestPRRowAlignsCursorAndValuesOnMiddleLine(t *testing.T) {
 		t.Fatalf("rendered %d lines", len(lines))
 	}
 	first, second, third := lines[0], lines[1], lines[2]
-	if strings.Contains(first, "›") || !strings.HasPrefix(second, "›") || strings.Contains(third, "›") {
+	if strings.Contains(first, "▶") || !strings.HasPrefix(second, "▶") || strings.Contains(third, "▶") {
 		t.Fatalf("cursor not on middle line:\n%s\n%s\n%s", first, second, third)
 	}
 	if !strings.Contains(third, "main ← feature/") {

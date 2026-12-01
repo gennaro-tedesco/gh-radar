@@ -168,7 +168,7 @@ func (m Model) listView(height, width int) string {
 		pr := m.store.Entities[keys[row]]
 		marker := " "
 		if row == index {
-			marker = "›"
+			marker = "▶"
 		}
 		latest, kinds := m.unreadActivity(pr.Key)
 		unread := " "
