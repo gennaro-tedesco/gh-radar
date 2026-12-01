@@ -38,10 +38,10 @@ type TabDiscovery struct {
 	Rate    RateLimit
 }
 
-func (c *Client) Discover(ctx context.Context, login string, historyWindow time.Duration, allHistory bool) (Discovery, error) {
+func (c *Client) Discover(ctx context.Context, login string, historyWindow time.Duration, allHistory, openOnly bool) (Discovery, error) {
 	var result Discovery
 	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
-		found, err := c.DiscoverTab(ctx, login, tab, historyWindow, allHistory)
+		found, err := c.DiscoverTab(ctx, login, tab, historyWindow, allHistory, openOnly)
 		if err != nil {
 			return Discovery{}, err
 		}
@@ -54,7 +54,7 @@ func (c *Client) Discover(ctx context.Context, login string, historyWindow time.
 	return result, nil
 }
 
-func (c *Client) DiscoverTab(ctx context.Context, login string, tab domain.Tab, historyWindow time.Duration, allHistory bool) (TabDiscovery, error) {
+func (c *Client) DiscoverTab(ctx context.Context, login string, tab domain.Tab, historyWindow time.Duration, allHistory, openOnly bool) (TabDiscovery, error) {
 	qualifiers := [domain.TabCount]string{
 		"is:pr author:" + login,
 		"is:pr review-requested:" + login,
@@ -63,10 +63,14 @@ func (c *Client) DiscoverTab(ctx context.Context, login string, tab domain.Tab, 
 	if tab < 0 || tab >= domain.TabCount {
 		return TabDiscovery{}, fmt.Errorf("invalid tab %d", tab)
 	}
-	parts := []string{qualifiers[tab]}
+	qualifier := qualifiers[tab]
+	if openOnly {
+		qualifier += " is:open"
+	}
+	parts := []string{qualifier}
 	if !allHistory {
 		since := time.Now().Add(-historyWindow).Format("2006-01-02")
-		parts = []string{qualifiers[tab] + " updated:>=" + since}
+		parts = []string{qualifier + " updated:>=" + since}
 	}
 	var result TabDiscovery
 	seen := make(map[domain.PRKey]bool)
@@ -189,6 +193,7 @@ type pullRequestDTO struct {
 	HeadRefName    string
 	BaseRefName    string
 	HeadRefOid     string
+	BodyText       string
 	Author         struct{ Login string }
 	Repository     struct{ NameWithOwner string }
 	Comments       struct {
@@ -198,6 +203,7 @@ type pullRequestDTO struct {
 			ID        string
 			URL       string
 			UpdatedAt time.Time
+			BodyText  string
 			Author    struct{ Login string }
 		}
 	} `graphql:"comments(last: 20)"`
@@ -209,6 +215,7 @@ type pullRequestDTO struct {
 			URL         string
 			State       string
 			SubmittedAt *time.Time
+			BodyText    string
 			Author      struct{ Login string }
 		}
 	} `graphql:"reviews(last: 20)"`
@@ -259,6 +266,7 @@ func (value pullRequestDTO) toDomain(host string) domain.PullRequest {
 		ConversationComments: value.Comments.TotalCount, CommentsComplete: !value.Comments.PageInfo.HasPreviousPage,
 		ReviewsComplete: !value.Reviews.PageInfo.HasPreviousPage,
 		CreatedAt:       value.CreatedAt, UpdatedAt: value.UpdatedAt, ClosedAt: value.ClosedAt, MergedAt: value.MergedAt,
+		Body: cleanText(value.BodyText),
 	}
 }
 
@@ -267,6 +275,7 @@ func (value pullRequestDTO) commentSnapshots() []domain.CommentSnapshot {
 	for _, comment := range value.Comments.Nodes {
 		result = append(result, domain.CommentSnapshot{
 			ID: comment.ID, Actor: comment.Author.Login, URL: comment.URL, UpdatedAt: comment.UpdatedAt,
+			Body: cleanText(comment.BodyText),
 		})
 	}
 	return result
@@ -280,7 +289,7 @@ func (value pullRequestDTO) reviewSnapshots() []domain.ReviewSnapshot {
 		}
 		result = append(result, domain.ReviewSnapshot{
 			ID: review.ID, Actor: review.Author.Login, URL: review.URL,
-			State: review.State, SubmittedAt: *review.SubmittedAt,
+			State: review.State, SubmittedAt: *review.SubmittedAt, Body: cleanText(review.BodyText),
 		})
 	}
 	return result
@@ -362,4 +371,19 @@ func clean(value string) string {
 		}
 		return r
 	}, value)
+}
+
+func cleanText(value string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r == '\n' {
+			return r
+		}
+		if r == '\t' {
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, value))
 }

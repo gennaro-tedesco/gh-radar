@@ -19,7 +19,46 @@ import (
 )
 
 func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
+	next, command := m.update(message)
+	model := next.(Model)
+	if lookup := model.requestClosedBy(); lookup != nil {
+		return model, tea.Batch(command, lookup)
+	}
+	return model, command
+}
+
+func (m *Model) requestClosedBy() tea.Cmd {
+	if m.client == nil || !m.previewVisible {
+		return nil
+	}
+	pr, ok := m.selectedPR()
+	if !ok || pr.State == domain.StateOpen || pr.ClosedBy != "" || m.closedByRequested[pr.Key] {
+		return nil
+	}
+	if m.closedByRequested == nil {
+		m.closedByRequested = make(map[domain.PRKey]bool)
+	}
+	m.closedByRequested[pr.Key] = true
+	return loadClosedBy(m.client, pr.Key)
+}
+
+func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := message.(type) {
+	case closedByLoadedMsg:
+		if msg.err != nil {
+			m.lastError = msg.err
+			return m, nil
+		}
+		pr, exists := m.store.Entities[msg.key]
+		if !exists || msg.login == "" {
+			return m, nil
+		}
+		pr.ClosedBy = msg.login
+		m.store.Entities[msg.key] = pr
+		if !m.noCache && m.cachePath != "" {
+			return m, saveCache(m.cachePath, m.store)
+		}
+		return m, nil
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		return m, nil
@@ -117,6 +156,12 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.store.MergeDetails(msg.items, time.Now())
 			m.store.Baseline = baseline
+			if m.details == nil {
+				m.details = make(map[domain.PRKey]domain.PullRequest)
+			}
+			for _, item := range msg.items {
+				m.details[item.Key] = item
+			}
 		}
 		m.hydrationIndex++
 		if m.hydrationIndex < len(m.hydrationQueue) {
@@ -329,11 +374,15 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.tab = domain.Tab(int(key.String()[0] - '1'))
 		m.focus = 0
 	case "left", "h":
-		if m.tab > 0 {
+		if m.focus == 1 {
+			m.selectPreviewSection(m.previewSection - 1)
+		} else if m.tab > 0 {
 			m.tab--
 		}
 	case "right", "l":
-		if m.tab < domain.TabCount-1 {
+		if m.focus == 1 {
+			m.selectPreviewSection(m.previewSection + 1)
+		} else if m.tab < domain.TabCount-1 {
 			m.tab++
 		}
 	case "up", "k":
@@ -361,6 +410,7 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "s":
 		m.showAllStates = !m.showAllStates
 		m.selected[m.tab] = 0
+		return m, m.beginRefresh()
 	case "?":
 		m.mode = modeSettings
 		m.settings = ui.NewSettings(m.config, m.width, m.height)
@@ -456,14 +506,16 @@ func (m Model) updateSettingsMouse(message tea.MouseMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) selectRowAt(x, y int) {
-	leftWidth, _, _, bodyHeight := m.paneSizes()
+	leftWidth, _, gutterWidth, bodyHeight := m.paneSizes()
+	bodyTop := lipgloss.Height(m.tabsView()) - 1
 	if x >= leftWidth {
 		if m.previewVisible {
 			m.focus = 1
+			width, _ := m.previewSize()
+			m.selectPreviewLabelAt(x-leftWidth-gutterWidth-2, y-bodyTop-1, width)
 		}
 		return
 	}
-	bodyTop := lipgloss.Height(m.tabsView()) - 1
 	if m.feedVisible {
 		m.selectActivityAt(y-bodyTop, bodyHeight)
 		return
@@ -482,6 +534,22 @@ func (m *Model) selectRowAt(x, y int) {
 	}
 }
 
+func (m *Model) selectPreviewLabelAt(x, y, width int) {
+	pr, ok := m.selectedPR()
+	if !ok || y != lipgloss.Height(m.previewHeader(pr, width))+1 {
+		return
+	}
+	position := 0
+	for index, label := range m.previewLabels(pr) {
+		labelWidth := lipgloss.Width(label)
+		if x >= position && x < position+labelWidth {
+			m.selectPreviewSection(index)
+			return
+		}
+		position += labelWidth + 3
+	}
+}
+
 func (m *Model) selectActivityAt(y, bodyHeight int) {
 	events := m.store.SortedActivities()
 	if y < 2 || len(events) == 0 {
@@ -495,7 +563,32 @@ func (m *Model) selectActivityAt(y, bodyHeight int) {
 	}
 }
 
+func (m *Model) selectPreviewSection(section int) {
+	m.previewSection = min(max(0, section), len(previewSections)-1)
+	m.previewScroll = 0
+}
+
+func (m *Model) scrollPreview(delta int) {
+	pr, ok := m.selectedPR()
+	if !ok {
+		return
+	}
+	width, height := m.previewSize()
+	_, body, available := m.previewLayout(pr, width, height)
+	scroll := m.currentPreviewScroll(pr.Key)
+	m.previewScroll = min(max(0, scroll+delta), max(0, len(body)-available))
+	m.previewScrollKey = pr.Key
+}
+
 func (m *Model) jump(bottom bool) {
+	if m.focus == 1 {
+		delta := -1 << 30
+		if bottom {
+			delta = 1 << 30
+		}
+		m.scrollPreview(delta)
+		return
+	}
 	if m.focus == 2 {
 		m.activity = 0
 		if bottom {
@@ -510,6 +603,10 @@ func (m *Model) jump(bottom bool) {
 }
 
 func (m *Model) move(delta int) {
+	if m.focus == 1 {
+		m.scrollPreview(delta)
+		return
+	}
 	if m.focus == 2 {
 		m.activity = min(max(0, m.activity+delta), max(0, len(m.store.Activities)-1))
 		return
@@ -541,6 +638,7 @@ func (m *Model) selectActivity() {
 	if !ok {
 		return
 	}
+	m.selectPreviewSection(2)
 	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
 		for _, key := range m.filtered(tab) {
 			if key == event.PR {

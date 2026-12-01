@@ -7,6 +7,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/gennaro-tedesco/gh-glance/internal/domain"
 )
 
 func TestLiveSchema(t *testing.T) {
@@ -35,7 +37,7 @@ func TestLiveSchema(t *testing.T) {
 	}
 	t.Logf("viewer=%s nodes=%d cost=%d remaining=%d", account.Login, len(page.Search.Nodes), page.RateLimit.Cost, page.RateLimit.Remaining)
 	started := time.Now()
-	discovery, err := client.Discover(ctx, account.Login, 30*24*time.Hour, false)
+	discovery, err := client.Discover(ctx, account.Login, 30*24*time.Hour, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,4 +51,17 @@ func TestLiveSchema(t *testing.T) {
 		len(discovery.ByTab[2]),
 		time.Since(started),
 	)
+	for _, pr := range discovery.ByTab[0] {
+		if pr.State == domain.StateMerged {
+			login, err := client.ClosedBy(ctx, pr.Key.NodeID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if login == "" {
+				t.Fatalf("merged PR %s#%d returned no closer", pr.Repository, pr.Number)
+			}
+			t.Logf("closedBy %s#%d = %s", pr.Repository, pr.Number, login)
+			break
+		}
+	}
 }

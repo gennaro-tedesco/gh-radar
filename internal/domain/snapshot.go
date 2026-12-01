@@ -9,6 +9,7 @@ type CommentSnapshot struct {
 	Actor     string    `json:"actor,omitempty"`
 	URL       string    `json:"url,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
+	Body      string    `json:"-"`
 }
 
 type ReviewSnapshot struct {
@@ -17,6 +18,7 @@ type ReviewSnapshot struct {
 	URL         string    `json:"url,omitempty"`
 	State       string    `json:"state"`
 	SubmittedAt time.Time `json:"submittedAt"`
+	Body        string    `json:"-"`
 }
 
 type CheckSnapshot struct {

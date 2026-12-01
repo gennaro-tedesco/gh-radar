@@ -101,6 +101,53 @@ func TestAcknowledgeUpdatesEveryTab(t *testing.T) {
 	}
 }
 
+func TestClosedBySurvivesRefreshUntilStateChanges(t *testing.T) {
+	now := time.Now()
+	pr := samplePR(now)
+	pr.State = domain.StateMerged
+	state := New(domain.Account{Host: "github.com", Login: "me"})
+	state.Apply(discovery(pr, now), now)
+	merged := state.Entities[pr.Key]
+	merged.ClosedBy = "merger"
+	state.Entities[pr.Key] = merged
+
+	state.Apply(discovery(pr, now.Add(time.Minute)), now.Add(time.Minute))
+	if got := state.Entities[pr.Key].ClosedBy; got != "merger" {
+		t.Fatalf("ClosedBy lost on refresh: %q", got)
+	}
+	pr.State = domain.StateOpen
+	state.Apply(discovery(pr, now.Add(2*time.Minute)), now.Add(2*time.Minute))
+	if got := state.Entities[pr.Key].ClosedBy; got != "" {
+		t.Fatalf("ClosedBy kept after reopen: %q", got)
+	}
+}
+
+func TestSwitchingStateScopeDoesNotCreateMembershipActivity(t *testing.T) {
+	now := time.Now()
+	open := samplePR(now)
+	open.ReviewDecision = ""
+	closed := samplePR(now)
+	closed.Key.NodeID, closed.Number, closed.State = "PR_closed", 7, domain.StateClosed
+
+	state := New(domain.Account{Host: "github.com", Login: "me"})
+	openOnly := ghapi.Discovery{FinishedAt: now}
+	openOnly.ByTab[domain.TabReview] = []domain.PullRequest{open}
+	state.Apply(openOnly, now)
+
+	all := ghapi.Discovery{FinishedAt: now.Add(time.Minute)}
+	all.ByTab[domain.TabReview] = []domain.PullRequest{open, closed}
+	all.ByTab[domain.TabMentions] = []domain.PullRequest{closed}
+	state.Apply(all, now.Add(time.Minute))
+
+	back := ghapi.Discovery{FinishedAt: now.Add(2 * time.Minute)}
+	back.ByTab[domain.TabReview] = []domain.PullRequest{open}
+	state.Apply(back, now.Add(2*time.Minute))
+
+	if len(state.Activities) != 0 {
+		t.Fatalf("switching between open and all states created activity: %#v", state.Activities)
+	}
+}
+
 func discovery(pr domain.PullRequest, at time.Time) ghapi.Discovery {
 	value := ghapi.Discovery{FinishedAt: at}
 	value.ByTab[domain.TabMine] = []domain.PullRequest{pr}

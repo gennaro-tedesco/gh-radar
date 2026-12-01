@@ -34,6 +34,12 @@ type detailLoadedMsg struct {
 	err        error
 }
 
+type closedByLoadedMsg struct {
+	key   domain.PRKey
+	login string
+	err   error
+}
+
 type cacheLoadedMsg struct {
 	state store.State
 	err   error

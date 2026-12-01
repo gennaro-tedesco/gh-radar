@@ -39,3 +39,32 @@ func (c *Client) Hydrate(ctx context.Context, nodeIDs []string) ([]domain.PullRe
 	}
 	return result, nil
 }
+
+func (c *Client) ClosedBy(ctx context.Context, nodeID string) (string, error) {
+	var query struct {
+		Node struct {
+			PullRequest struct {
+				State         string
+				MergedBy      *struct{ Login string }
+				TimelineItems struct {
+					Nodes []struct {
+						ClosedEvent struct {
+							Actor struct{ Login string }
+						} `graphql:"... on ClosedEvent"`
+					}
+				} `graphql:"timelineItems(itemTypes: [CLOSED_EVENT], last: 1)"`
+			} `graphql:"... on PullRequest"`
+		} `graphql:"node(id: $id)"`
+	}
+	if err := c.query(ctx, "PullRequestClosedBy", &query, map[string]any{"id": graphql.ID(nodeID)}); err != nil {
+		return "", err
+	}
+	pr := query.Node.PullRequest
+	if pr.State == string(domain.StateMerged) && pr.MergedBy != nil {
+		return pr.MergedBy.Login, nil
+	}
+	if len(pr.TimelineItems.Nodes) > 0 {
+		return pr.TimelineItems.Nodes[0].ClosedEvent.Actor.Login, nil
+	}
+	return "", nil
+}

@@ -39,6 +39,11 @@ type Model struct {
 	filters           [domain.TabCount]string
 	activity          int
 	pendingG          bool
+	details           map[domain.PRKey]domain.PullRequest
+	closedByRequested map[domain.PRKey]bool
+	previewSection    int
+	previewScroll     int
+	previewScrollKey  domain.PRKey
 	feedVisible       bool
 	previewVisible    bool
 	showAllStates     bool
@@ -170,7 +175,7 @@ func (m Model) refreshCurrentTab() tea.Cmd {
 		history = 30 * 24 * time.Hour
 	}
 	tab := m.refreshOrder[m.refreshIndex]
-	return refreshTab(m.client, m.store.Account.Login, tab, history, false, m.generation)
+	return refreshTab(m.client, m.store.Account.Login, tab, history, false, !m.showAllStates, m.generation)
 }
 
 func (m *Model) beginHydration() tea.Cmd {

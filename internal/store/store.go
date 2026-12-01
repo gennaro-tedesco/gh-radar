@@ -56,7 +56,7 @@ func (s *State) Apply(discovery ghapi.Discovery, now time.Time) {
 		if s.Baseline {
 			if exists {
 				s.diff(previous, current, now)
-			} else {
+			} else if current.State == domain.StateOpen {
 				s.emit(current, domain.ActivityNewPR, "", "", "New pull request discovered", current.URL, nil, now)
 			}
 		}
@@ -71,6 +71,9 @@ func (s *State) Apply(discovery ghapi.Discovery, now time.Time) {
 }
 
 func preserveIncomplete(previous, current domain.PullRequest) domain.PullRequest {
+	if current.ClosedBy == "" && current.State == previous.State {
+		current.ClosedBy = previous.ClosedBy
+	}
 	if !current.Checks.Available && len(current.CheckSnapshots) == 0 {
 		current.Checks = previous.Checks
 		current.CheckSnapshots = previous.CheckSnapshots
@@ -110,22 +113,21 @@ func (s *State) detectMembershipChanges(memberships [domain.TabCount][]domain.PR
 	newReview := keySet(memberships[domain.TabReview])
 	for key := range newReview {
 		if !oldReview[key] {
-			if _, existed := s.Entities[key]; existed {
+			if _, existed := s.Entities[key]; existed && incoming[key].State == domain.StateOpen {
 				pr := incoming[key]
 				s.emit(pr, domain.ActivityRequest, key.NodeID, "", "Review requested", pr.URL, nil, now)
 			}
 		}
 	}
 	for key := range oldReview {
-		if !newReview[key] {
-			pr := s.Entities[key]
+		if pr := s.Entities[key]; !newReview[key] && pr.State == domain.StateOpen {
 			s.emit(pr, domain.ActivityRequest, key.NodeID, "", "Review request no longer current", pr.URL, nil, now)
 		}
 	}
 	oldMentions := keySet(s.Tabs[domain.TabMentions])
 	for _, key := range memberships[domain.TabMentions] {
 		if !oldMentions[key] {
-			if _, existed := s.Entities[key]; existed {
+			if _, existed := s.Entities[key]; existed && incoming[key].State == domain.StateOpen {
 				pr := incoming[key]
 				s.emit(pr, domain.ActivityNewPR, key.NodeID, "", "Mention discovered", pr.URL, nil, now)
 			}

@@ -3,6 +3,7 @@
 package app
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -176,13 +177,85 @@ func TestArrowsSwitchPRTabsAndTabMovesFocus(t *testing.T) {
 	}
 	updated, _ = got.updateNormal(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
 	got = updated.(Model)
-	if got.tab != domain.TabReview || got.focus != 1 {
-		t.Fatalf("tab = %v focus = %d, want review requested with focus kept", got.tab, got.focus)
+	if got.tab != domain.TabMine || got.previewSection != 1 {
+		t.Fatalf("tab = %v section = %d, want My PRs with Checks section", got.tab, got.previewSection)
 	}
 	updated, _ = got.updateNormal(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab, Mod: tea.ModShift}))
-	if updated.(Model).focus != 0 {
-		t.Fatalf("shift+tab focus = %d, want PR list", updated.(Model).focus)
+	got = updated.(Model)
+	if got.focus != 0 {
+		t.Fatalf("shift+tab focus = %d, want PR list", got.focus)
 	}
+	updated, _ = got.updateNormal(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
+	if updated.(Model).tab != domain.TabReview {
+		t.Fatalf("tab = %v, want review requested", updated.(Model).tab)
+	}
+}
+
+func TestPreviewSectionsAndScrolling(t *testing.T) {
+	model := testModel()
+	key := model.filtered(model.tab)[0]
+	pr := model.store.Entities[key]
+	for index := 0; index < 60; index++ {
+		pr.CheckSnapshots = append(pr.CheckSnapshots, domain.CheckSnapshot{
+			ID: fmt.Sprintf("c%02d", index), Name: fmt.Sprintf("check-%02d", index), Status: "COMPLETED", Conclusion: "NEUTRAL",
+		})
+	}
+	pr.CheckSnapshots = append(pr.CheckSnapshots, domain.CheckSnapshot{ID: "bad", Name: "broken-build", Status: "COMPLETED", Conclusion: "FAILURE"})
+	model.store.Entities[key] = pr
+	detail := pr
+	detail.Body = "This PR bumps the version."
+	detail.CommentSnapshots = []domain.CommentSnapshot{{ID: "c1", Actor: "reviewer", Body: "Looks good to me", UpdatedAt: time.Now()}}
+	model.details = map[domain.PRKey]domain.PullRequest{key: detail}
+	model.focus = 1
+
+	view := ansi.Strip(model.View().Content)
+	for _, want := range []string{"Status", "Author", "Branch", "main ← feature/one", "This PR bumps the version.", "Checks (61)", "Activity (1)"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("overview missing %q:\n%s", want, view)
+		}
+	}
+
+	updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
+	model = updated.(Model)
+	view = ansi.Strip(model.View().Content)
+	if !strings.Contains(view, "✗ broken-build") || !strings.Contains(view, "more lines") {
+		t.Fatalf("checks section should list failures first and show overflow:\n%s", view)
+	}
+	if strings.Contains(view, "check-59") {
+		t.Fatal("last check visible before scrolling")
+	}
+	updated, _ = model.Update(tea.KeyPressMsg(tea.Key{Code: 'G', Text: "G"}))
+	model = updated.(Model)
+	view = ansi.Strip(model.View().Content)
+	if !strings.Contains(view, "check-59") || model.selected[model.tab] != 0 {
+		t.Fatalf("G did not scroll preview to bottom (selection %d):\n%s", model.selected[model.tab], view)
+	}
+
+	updated, _ = model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
+	view = ansi.Strip(updated.(Model).View().Content)
+	if !strings.Contains(view, "@reviewer commented") || !strings.Contains(view, "Looks good to me") {
+		t.Fatalf("activity section missing comment:\n%s", view)
+	}
+
+	model.previewSection = 0
+	lines := strings.Split(ansi.Strip(model.View().Content), "\n")
+	leftWidth, _, _, _ := model.paneSizes()
+	for y, line := range lines {
+		runes := []rune(line)
+		if len(runes) <= leftWidth {
+			continue
+		}
+		right := string(runes[leftWidth:])
+		if offset := strings.Index(right, "Checks (61)"); offset >= 0 {
+			x := leftWidth + len([]rune(right[:offset]))
+			updated, _ = model.Update(tea.MouseClickMsg(tea.Mouse{X: x, Y: y, Button: tea.MouseLeft}))
+			if updated.(Model).previewSection != 1 {
+				t.Fatalf("clicking Checks label selected section %d", updated.(Model).previewSection)
+			}
+			return
+		}
+	}
+	t.Fatal("Checks label not found")
 }
 
 func TestViewUsesAlternateScreen(t *testing.T) {
@@ -428,6 +501,96 @@ func TestGGAndGJumpToTopAndBottom(t *testing.T) {
 	updated, _ = updated.(Model).Update(g)
 	if updated.(Model).settings.Cursor != 0 {
 		t.Fatal("gg did not move settings cursor to top")
+	}
+}
+
+func TestPreviewBorderShowsFocus(t *testing.T) {
+	model := testModel()
+	accent := ansi.Style{}.ForegroundColor(themeColor(model.palette().Accent)).String()
+	border := func(m Model) string {
+		for _, line := range strings.Split(m.View().Content, "\n") {
+			if strings.Contains(ansi.Strip(line), "╭ Preview ") {
+				return line
+			}
+		}
+		t.Fatal("preview border missing")
+		return ""
+	}
+	if strings.Contains(border(model), accent) {
+		t.Fatal("preview border highlighted while PR list has focus")
+	}
+	updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
+	if !strings.Contains(border(updated.(Model)), accent) {
+		t.Fatal("preview border not highlighted after Tab")
+	}
+}
+
+func TestPreviewActivityListsOnlyCommentsApprovalsAndClosing(t *testing.T) {
+	model := testModel()
+	key := model.filtered(model.tab)[0]
+	pr := model.store.Entities[key]
+	closedAt := time.Now().Add(-time.Minute)
+	pr.State, pr.ClosedAt, pr.ClosedBy = domain.StateClosed, &closedAt, "closer"
+	pr.CommentSnapshots = []domain.CommentSnapshot{{ID: "c1", Actor: "talker", UpdatedAt: time.Now().Add(-time.Hour)}}
+	pr.ReviewSnapshots = []domain.ReviewSnapshot{
+		{ID: "r1", Actor: "approver", State: "APPROVED", SubmittedAt: time.Now().Add(-2 * time.Hour)},
+		{ID: "r2", Actor: "nitpicker", State: "CHANGES_REQUESTED", SubmittedAt: time.Now().Add(-3 * time.Hour)},
+	}
+	model.store.Entities[key] = pr
+	model.showAllStates = true
+	model.store.Activities = []domain.Activity{{ID: "n", PR: key, Kind: domain.ActivityNewPR, Summary: "New pull request discovered", DetectedAt: time.Now()}}
+	model.previewSection = 2
+
+	lines := model.previewActivity(pr, 60)
+	text := ansi.Strip(strings.Join(lines, "\n"))
+	for _, want := range []string{"@closer closed this", "@talker commented", "@approver approved"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("activity missing %q:\n%s", want, text)
+		}
+	}
+	for _, unwanted := range []string{"discovered", "nitpicker"} {
+		if strings.Contains(text, unwanted) {
+			t.Fatalf("activity should not contain %q:\n%s", unwanted, text)
+		}
+	}
+	if !strings.HasPrefix(strings.TrimSpace(text), "@closer closed this") {
+		t.Fatalf("entries not newest first:\n%s", text)
+	}
+}
+
+func TestClosedByIsLookedUpOnceWhenPreviewingClosedPR(t *testing.T) {
+	model := testModel()
+	model.client = &ghapi.Client{}
+	model.showAllStates = true
+	key := model.filtered(model.tab)[0]
+	pr := model.store.Entities[key]
+	updated, command := model.Update(tea.KeyPressMsg(tea.Key{Code: 'x', Text: "x"}))
+	if command != nil {
+		t.Fatal("lookup requested for an open PR")
+	}
+	pr.State = domain.StateClosed
+	model = updated.(Model)
+	model.store.Entities[key] = pr
+	updated, command = model.Update(tea.KeyPressMsg(tea.Key{Code: 'x', Text: "x"}))
+	if command == nil {
+		t.Fatal("no lookup requested for closed PR without ClosedBy")
+	}
+	updated, command = updated.(Model).Update(tea.KeyPressMsg(tea.Key{Code: 'x', Text: "x"}))
+	if command != nil {
+		t.Fatal("lookup requested twice for the same PR")
+	}
+	updated, _ = updated.(Model).Update(closedByLoadedMsg{key: key, login: "closer"})
+	if got := updated.(Model).store.Entities[key].ClosedBy; got != "closer" {
+		t.Fatalf("ClosedBy = %q, want closer", got)
+	}
+}
+
+func TestTogglingAllStatesStartsRefresh(t *testing.T) {
+	model := testModel()
+	updated, command := model.Update(tea.KeyPressMsg(tea.Key{Code: 's', Text: "s"}))
+	got := updated.(Model)
+	if !got.showAllStates || !got.refreshing || command == nil {
+		t.Fatalf("all states = %v refreshing = %v command = %v", got.showAllStates, got.refreshing, command != nil)
 	}
 }
 

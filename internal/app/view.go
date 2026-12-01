@@ -5,6 +5,7 @@ package app
 import (
 	"fmt"
 	"image/color"
+	"sort"
 	"strings"
 	"time"
 
@@ -52,7 +53,7 @@ func (m Model) dashboardView() string {
 	body := left
 	if m.previewVisible {
 		gutter := strings.Repeat(" ", gutterWidth)
-		right := fitBlock(m.previewView(previewWidth), previewWidth, bodyHeight)
+		right := m.panel("Preview", m.previewView(m.previewSize()), previewWidth, bodyHeight, m.focus == 1)
 		body = lipgloss.JoinHorizontal(lipgloss.Top, left, gutter, right)
 	}
 	return nav + body + "\n" + footer
@@ -269,7 +270,7 @@ func (m Model) feedView(height, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-func (m Model) previewView(width int) string {
+func (m Model) previewView(width, height int) string {
 	pr, ok := m.selectedPR()
 	if !ok {
 		if event, found := m.selectedActivity(); found && m.focus == 1 {
@@ -277,61 +278,258 @@ func (m Model) previewView(width int) string {
 		}
 		return "Select a pull request."
 	}
-	headerStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#BFD7FF")).
-		Background(lipgloss.Color("#30364A")).
-		Bold(true)
-	header := headerStyle.Render(fitLine(fmt.Sprintf("%s · #%d", pr.Repository, pr.Number), width))
-	titleLines := ansi.Wordwrap(pr.Title, max(10, width-2), "")
-	for _, line := range strings.Split(titleLines, "\n") {
-		header += "\n" + headerStyle.Render(fitLine(" "+line, width))
+	head, body, available := m.previewLayout(pr, width, height)
+	scroll := min(m.currentPreviewScroll(pr.Key), max(0, len(body)-available))
+	visible := body[scroll:min(len(body), scroll+available)]
+	if hidden := len(body) - scroll - available; hidden > 0 && len(visible) > 0 {
+		visible[len(visible)-1] = lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(fmt.Sprintf("↓ %d more lines", hidden+1))
 	}
-	state := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#111111")).
-		Background(m.stateColor(pr)).
-		Bold(true).
-		Padding(0, 1).
-		Render(pr.StatusLabel())
-	branch := ansi.Wordwrap(pr.BaseBranch+" ← "+pr.HeadBranch, max(10, width-lipgloss.Width(state)-2), "/")
-	meta := fmt.Sprintf("by @%s · %s", pr.Author, shortAge(time.Since(pr.UpdatedAt)))
-	nav := lipgloss.NewStyle().Foreground(lipgloss.Color("#BFD7FF")).Bold(true).Underline(true).Render("Overview") +
-		"   " + lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render("Checks") +
-		"   " + lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render("Activity")
+	lines := append(strings.Split(head, "\n"), visible...)
+	for index, line := range lines {
+		lines[index] = " " + line
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) previewSize() (width, height int) {
+	_, previewWidth, _, bodyHeight := m.paneSizes()
+	return max(10, previewWidth-4), max(1, bodyHeight-2)
+}
+
+var previewSections = []string{"Overview", "Checks", "Activity"}
+
+func (m Model) previewLayout(pr domain.PullRequest, width, height int) (string, []string, int) {
+	header := m.previewHeader(pr, width)
 	rule := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(strings.Repeat("─", width))
-	sections := []string{
-		header,
-		"",
-		state + " " + branch,
-		meta,
-		"",
-		nav,
-		rule,
-		"",
-		lipgloss.NewStyle().Foreground(lipgloss.Color("#BFD7FF")).Bold(true).Underline(true).Render("Summary"),
-		"",
-		ansi.Wordwrap(pr.Title, max(10, width), ""),
-		"",
-		fmt.Sprintf("Conversation comments: %d", pr.ConversationComments),
-		"CI: " + checksLabel(pr.Checks),
+	head := header + "\n\n" + m.previewNav(pr) + "\n" + rule
+	var body []string
+	switch m.previewSection {
+	case 1:
+		body = m.previewChecks(pr, width)
+	case 2:
+		body = m.previewActivity(pr, width)
+	default:
+		body = m.previewOverview(pr, width)
 	}
-	if len(pr.CheckSnapshots) > 0 {
-		sections = append(sections, "", lipgloss.NewStyle().Bold(true).Render("Checks"))
-		for index, check := range pr.CheckSnapshots {
-			if index == 5 {
-				sections = append(sections, fmt.Sprintf("… and %d more", len(pr.CheckSnapshots)-index))
-				break
-			}
-			result := check.Conclusion
-			if result == "" {
-				result = check.Status
-			}
-			sections = append(sections, fmt.Sprintf("• %s  %s", check.Name, result))
+	return head, body, max(1, height-lipgloss.Height(head))
+}
+
+func (m Model) currentPreviewScroll(key domain.PRKey) int {
+	if m.previewScrollKey != key {
+		return 0
+	}
+	return m.previewScroll
+}
+
+func (m Model) previewHeader(pr domain.PullRequest, width int) string {
+	muted := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted))
+	repository := lipgloss.NewStyle().Foreground(lipgloss.Color("#BFD7FF")).Render(pr.Repository)
+	number := lipgloss.NewStyle().Foreground(lipgloss.Color("#C084FC")).Bold(true).Render(fmt.Sprintf("#%d", pr.Number))
+	lines := []string{ansi.Truncate(repository+" "+number, width, "…")}
+	title := lipgloss.NewStyle().Foreground(themeColor(m.palette().Text)).Bold(true)
+	for _, line := range strings.Split(ansi.Wrap(pr.Title, max(10, width), " "), "\n") {
+		lines = append(lines, title.Render(line))
+	}
+	badge := lipgloss.NewStyle().Foreground(lipgloss.Color("#111111")).Background(m.stateColor(pr)).
+		Bold(true).Padding(0, 1).Render(pr.StatusLabel())
+	author := lipgloss.NewStyle().Foreground(themeColor(m.palette().AccentDim)).Render("@" + pr.Author)
+	branch := lipgloss.NewStyle().Foreground(themeColor(m.palette().Accent)).Render(pr.BaseBranch) + muted.Render(" ← ") +
+		lipgloss.NewStyle().Foreground(themeColor(m.palette().AccentDim)).Render(pr.HeadBranch)
+	rows := [][2]string{
+		{"Status", badge},
+		{"Author", author},
+		{"Branch", branch},
+		{"Updated", shortAge(time.Since(pr.UpdatedAt)) + " ago"},
+		{"CI", m.checksSummary(pr.Checks)},
+	}
+	lines = append(lines, "")
+	for _, row := range rows {
+		lines = append(lines, ansi.Truncate(muted.Render(fitLine(row[0], 9))+row[1], width, "…"))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) checksSummary(value domain.CheckSummary) string {
+	if !value.Available {
+		return lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render("not available")
+	}
+	parts := make([]string, 0, 4)
+	for _, part := range []struct {
+		count int
+		label string
+		tone  string
+	}{
+		{value.Failed, "✗ %d failed", m.palette().Error},
+		{value.Pending, "… %d pending", m.palette().Warning},
+		{value.Passed, "✓ %d passed", m.palette().Success},
+		{value.Other, "· %d other", m.palette().Muted},
+	} {
+		if part.count > 0 {
+			parts = append(parts, lipgloss.NewStyle().Foreground(themeColor(part.tone)).Render(fmt.Sprintf(part.label, part.count)))
 		}
 	}
-	if event, found := m.selectedActivity(); found && m.focus == 1 && event.PR == pr.Key {
-		sections = append(sections, "", lipgloss.NewStyle().Foreground(themeColor(m.palette().Accent)).Bold(true).Render("Selected activity"), event.Summary)
+	if len(parts) == 0 {
+		return lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render("no checks")
 	}
-	return clipBlock(strings.Join(sections, "\n"), width, m.height)
+	return strings.Join(parts, "  ")
+}
+
+func (m Model) previewNav(pr domain.PullRequest) string {
+	labels := m.previewLabels(pr)
+	parts := make([]string, len(labels))
+	for index, label := range labels {
+		style := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted))
+		if index == m.previewSection {
+			style = lipgloss.NewStyle().Foreground(themeColor(m.palette().Accent)).Bold(true).Underline(true)
+		}
+		parts[index] = style.Render(label)
+	}
+	return strings.Join(parts, "   ")
+}
+
+func (m Model) previewLabels(pr domain.PullRequest) []string {
+	return []string{
+		previewSections[0],
+		fmt.Sprintf("%s (%d)", previewSections[1], len(pr.CheckSnapshots)),
+		fmt.Sprintf("%s (%d)", previewSections[2], len(m.activityEntries(pr))),
+	}
+}
+
+func (m Model) previewOverview(pr domain.PullRequest, width int) []string {
+	muted := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted))
+	details, loaded := m.details[pr.Key]
+	switch {
+	case !loaded && pr.State != domain.StateOpen:
+		return []string{muted.Render("Descriptions are only loaded for open pull requests.")}
+	case !loaded:
+		return []string{muted.Render("Loading description…")}
+	case details.Body == "":
+		return []string{muted.Render("No description provided.")}
+	}
+	return strings.Split(ansi.Wrap(details.Body, max(10, width), " "), "\n")
+}
+
+func (m Model) previewChecks(pr domain.PullRequest, width int) []string {
+	if len(pr.CheckSnapshots) == 0 {
+		return []string{lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render("No checks.")}
+	}
+	rank := func(check domain.CheckSnapshot) int {
+		switch {
+		case domain.CheckFailed(check.Conclusion):
+			return 0
+		case check.Status != "COMPLETED" && check.Conclusion == "":
+			return 1
+		case check.Conclusion == "SUCCESS":
+			return 2
+		default:
+			return 3
+		}
+	}
+	checks := append([]domain.CheckSnapshot(nil), pr.CheckSnapshots...)
+	sort.SliceStable(checks, func(i, j int) bool {
+		if rank(checks[i]) != rank(checks[j]) {
+			return rank(checks[i]) < rank(checks[j])
+		}
+		return checks[i].Name < checks[j].Name
+	})
+	symbols := []struct{ symbol, tone string }{
+		{"✗", m.palette().Error}, {"…", m.palette().Warning}, {"✓", m.palette().Success}, {"·", m.palette().Muted},
+	}
+	muted := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted))
+	lines := make([]string, 0, len(checks))
+	for _, check := range checks {
+		symbol := symbols[rank(check)]
+		result := check.Conclusion
+		if result == "" {
+			result = check.Status
+		}
+		line := lipgloss.NewStyle().Foreground(themeColor(symbol.tone)).Bold(true).Render(symbol.symbol) + " " +
+			check.Name + "  " + muted.Render(strings.ToLower(result))
+		lines = append(lines, ansi.Truncate(line, width, "…"))
+	}
+	return lines
+}
+
+type activityEntry struct {
+	at     time.Time
+	header string
+	body   string
+}
+
+func (m Model) activityEntries(pr domain.PullRequest) []activityEntry {
+	source := pr
+	if details, ok := m.details[pr.Key]; ok {
+		source = details
+	}
+	unread := make(map[string]domain.ActivityKind)
+	for _, event := range m.store.Activities {
+		if event.PR == pr.Key && !event.Read && event.SubjectID != "" {
+			unread[event.SubjectID] = event.Kind
+		}
+	}
+	actor := lipgloss.NewStyle().Foreground(themeColor(m.palette().Accent)).Bold(true)
+	muted := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted))
+	dot := func(id string) string {
+		if kind, ok := unread[id]; ok {
+			return m.unreadDot(kind) + " "
+		}
+		return "  "
+	}
+	age := func(at time.Time) string {
+		return muted.Render(" · " + shortAge(time.Since(at)) + " ago")
+	}
+	entries := make([]activityEntry, 0)
+	for _, comment := range source.CommentSnapshots {
+		entries = append(entries, activityEntry{
+			at:     comment.UpdatedAt,
+			header: dot(comment.ID) + actor.Render("@"+comment.Actor) + " commented" + age(comment.UpdatedAt),
+			body:   comment.Body,
+		})
+	}
+	for _, review := range source.ReviewSnapshots {
+		if review.State != "APPROVED" {
+			continue
+		}
+		entries = append(entries, activityEntry{
+			at:     review.SubmittedAt,
+			header: dot(review.ID) + actor.Render("@"+review.Actor) + " approved" + age(review.SubmittedAt),
+			body:   review.Body,
+		})
+	}
+	if closed, verb := pr.ClosedAt, "closed"; pr.State == domain.StateClosed || pr.State == domain.StateMerged {
+		if pr.State == domain.StateMerged {
+			closed, verb = pr.MergedAt, "merged"
+		}
+		if closed != nil {
+			who := "Pull request"
+			if pr.ClosedBy != "" {
+				who = actor.Render("@" + pr.ClosedBy)
+			}
+			entries = append(entries, activityEntry{at: *closed, header: "  " + who + " " + verb + " this" + age(*closed)})
+		}
+	}
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].at.After(entries[j].at) })
+	return entries
+}
+
+func (m Model) previewActivity(pr domain.PullRequest, width int) []string {
+	entries := m.activityEntries(pr)
+	if len(entries) == 0 {
+		return []string{lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render("No activity yet.")}
+	}
+	lines := make([]string, 0)
+	for index, entry := range entries {
+		if index > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, ansi.Truncate(entry.header, width, "…"))
+		if entry.body != "" {
+			for _, line := range strings.Split(ansi.Wrap(entry.body, max(10, width-2), " "), "\n") {
+				lines = append(lines, "  "+line)
+			}
+		}
+	}
+	return lines
 }
 
 func (m Model) footerView() string {
@@ -372,11 +570,11 @@ func (m Model) keysView() string {
 		keys  [][2]string
 	}{
 		{"Tabs", [][2]string{
-			{"← → / h l", "previous / next tab"},
+			{"← → / h l", "previous / next tab · in preview: section"},
 			{"1 2 3", "go to tab"},
 		}},
 		{"Navigation", [][2]string{
-			{"↑ ↓ / k j", "move selection"},
+			{"↑ ↓ / k j", "move selection · in preview: scroll"},
 			{"gg / G", "top / bottom"},
 			{"Tab / Shift+Tab", "next / previous pane"},
 			{"Mouse", "click to select · wheel to scroll"},
@@ -548,17 +746,6 @@ func (m Model) stateColor(pr domain.PullRequest) color.Color {
 		return themeColor(m.palette().Warning)
 	}
 	return themeColor(m.palette().Accent)
-}
-
-func checksLabel(value domain.CheckSummary) string {
-	if !value.Available {
-		return "—"
-	}
-	suffix := ""
-	if !value.Complete {
-		suffix = "+"
-	}
-	return fmt.Sprintf("✓%d ×%d …%d ·%d%s", value.Passed, value.Failed, value.Pending, value.Other, suffix)
 }
 
 func checkCount(value domain.CheckSummary) string {

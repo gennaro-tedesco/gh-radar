@@ -30,7 +30,7 @@ func TestLiveCurrentTabReachesRenderedDashboard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := client.DiscoverTab(ctx, account.Login, domain.TabMine, 7*24*time.Hour, false)
+	found, err := client.DiscoverTab(ctx, account.Login, domain.TabMine, 7*24*time.Hour, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
