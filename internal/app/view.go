@@ -859,7 +859,7 @@ func (m Model) unreadDot(kind domain.ActivityKind, state domain.PRState) string 
 }
 
 func (m Model) stateIcon(pr domain.PullRequest) string {
-	icon := "●"
+	var icon string
 	color := lipgloss.Color("#B0B0B0")
 	if pr.State == domain.StateMerged {
 		icon, color = "", lipgloss.Color("#A371F7")
@@ -998,27 +998,6 @@ func shortAge(value time.Duration) string {
 		return fmt.Sprintf("%dh", int(value.Hours()))
 	}
 	return fmt.Sprintf("%dd", int(value.Hours()/24))
-}
-
-func truncate(value string, width int) string {
-	if width <= 1 {
-		return ""
-	}
-	return ansi.Truncate(value, width, "…")
-}
-
-func clipBlock(value string, width, height int) string {
-	if width <= 0 || height <= 0 {
-		return ""
-	}
-	lines := strings.Split(value, "\n")
-	if len(lines) > height {
-		lines = lines[:height]
-	}
-	for index := range lines {
-		lines[index] = ansi.Truncate(lines[index], width, "…")
-	}
-	return strings.Join(lines, "\n")
 }
 
 func fitLine(value string, width int) string {
