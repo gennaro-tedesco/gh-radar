@@ -48,11 +48,19 @@ func (m Model) dashboardView() string {
 	nav := m.tabsView()
 	footer := m.footerView()
 	leftWidth, previewWidth, gutterWidth, bodyHeight := m.paneSizes()
+	repositories := m.mode == modeRepos || m.mode == modeRepoSearch
 	left := m.leftPaneView(leftWidth, bodyHeight)
+	if repositories {
+		left = m.repositoriesView(leftWidth, bodyHeight)
+	}
 	body := left
 	if m.previewVisible {
 		gutter := strings.Repeat(" ", gutterWidth)
-		right := fitBlock(m.previewView(m.previewSize()), previewWidth, bodyHeight)
+		preview := m.previewView
+		if repositories {
+			preview = m.readmeView
+		}
+		right := fitBlock(preview(m.previewSize()), previewWidth, bodyHeight)
 		body = lipgloss.JoinHorizontal(lipgloss.Top, left, gutter, right)
 	}
 	return nav + body + "\n" + m.focusLineView(leftWidth, previewWidth, gutterWidth) + "\n" + footer
@@ -103,17 +111,19 @@ func (m Model) filterView(width int) string {
 	if m.showAllStates {
 		scope = "All states"
 	}
-	value := m.filters[m.tab]
-	if value == "" {
-		if m.mode != modeSearch {
-			value = "Filter pull requests…"
-		}
+	tag := fmt.Sprintf(" %s %d/%d ", scope, len(m.filtered(m.tab)), m.store.Total[m.tab])
+	return m.searchBox(width, m.filters[m.tab], "Filter pull requests…", m.mode == modeSearch, tag)
+}
+
+func (m Model) searchBox(width int, value, placeholder string, active bool, label string) string {
+	if value == "" && !active {
+		value = placeholder
 	}
-	if m.mode == modeSearch {
+	if active {
 		value += "█"
 	}
 	border := themeColor(m.palette().Muted)
-	if m.mode == modeSearch {
+	if active {
 		border = themeColor(m.palette().Accent)
 	}
 	inner := max(1, width-4)
@@ -121,7 +131,7 @@ func (m Model) filterView(width int) string {
 		Foreground(lipgloss.Color("#BFD7FF")).
 		Background(lipgloss.Color("#30364A")).
 		Bold(true).
-		Render(fmt.Sprintf(" %s %d/%d ", scope, len(m.filtered(m.tab)), m.store.Total[m.tab]))
+		Render(label)
 	text := "⌕ " + ansi.Truncate(value, max(1, inner-lipgloss.Width(tag)-3), "…")
 	top := lipgloss.NewStyle().Foreground(border).Render("╭" + strings.Repeat("─", inner+2) + "╮")
 	middleText := text + strings.Repeat(" ", max(1, inner-lipgloss.Width(text)-lipgloss.Width(tag))) + tag
@@ -129,6 +139,98 @@ func (m Model) filterView(width int) string {
 		lipgloss.NewStyle().Foreground(border).Render("│")
 	bottom := lipgloss.NewStyle().Foreground(border).Render("╰" + strings.Repeat("─", inner+2) + "╯")
 	return top + "\n" + middle + "\n" + bottom
+}
+
+func (m Model) repositoriesView(width, height int) string {
+	values := m.filteredRepositories()
+	tag := fmt.Sprintf(" Repositories %d/%d ", len(values), len(m.store.Repositories))
+	search := m.searchBox(width, m.repoFilter, "Filter repositories…", m.mode == modeRepoSearch, tag)
+	listHeight := max(1, height-lipgloss.Height(search)-1)
+	return fitBlock(search+"\n\n"+m.repositoryList(values, width, listHeight), width, height)
+}
+
+func (m Model) readmeView(width, height int) string {
+	repository, ok := m.selectedRepository()
+	if !ok {
+		return " Select a repository."
+	}
+	title := lipgloss.NewStyle().Bold(true).Foreground(themeColor(m.palette().Accent)).Render(repository.FullName)
+	rule := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(strings.Repeat("─", width))
+	lines := []string{title, rule}
+	if body := m.readmes[repository.FullName]; body == "" {
+		lines = append(lines, "Loading README…")
+	} else {
+		lines = append(lines, m.markdown.render(body, max(10, width), m.config.Theme == "catppuccin-latte")...)
+	}
+	if hidden := len(lines) - height; hidden > 0 {
+		lines = lines[:height]
+		lines[height-1] = lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(fmt.Sprintf("↓ %d more lines", hidden+1))
+	}
+	for index, line := range lines {
+		lines[index] = " " + line
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) repositoryList(values []domain.Repository, width, height int) string {
+	switch {
+	case !m.reposLoaded && m.reposErr != nil:
+		return "Repositories could not be loaded.\n\n" + m.reposErr.Error()
+	case !m.reposLoaded:
+		return "Loading repositories…"
+	case len(values) == 0:
+		return "No repositories matched."
+	}
+	selected := min(max(0, m.repoSelected), len(values)-1)
+	header := lipgloss.NewStyle().Bold(true).Foreground(themeColor(m.palette().Accent))
+	rows := repositoryRows(values)
+	start := repositoryWindow(rows, selected, height)
+	if m.mode == modeRepoSearch {
+		selected = -1
+	}
+	lines := make([]string, 0, height)
+	for _, row := range rows[start:min(len(rows), start+height)] {
+		repository := values[row.index]
+		if row.header {
+			label := repository.Owner
+			if label == m.store.Account.Login {
+				label = "Personal"
+			}
+			lines = append(lines, header.Render(fitLine(label, width)))
+			continue
+		}
+		marker := "  "
+		if row.index == selected {
+			marker = "▶ "
+		}
+		line := fitLine(marker+strings.TrimPrefix(repository.FullName, repository.Owner+"/"), width)
+		if row.index == selected {
+			line = m.highlightLine(line)
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+type repositoryRow struct {
+	index  int
+	header bool
+}
+
+func repositoryRows(values []domain.Repository) []repositoryRow {
+	rows := make([]repositoryRow, 0, len(values))
+	for index, repository := range values {
+		if index == 0 || repository.Owner != values[index-1].Owner {
+			rows = append(rows, repositoryRow{index: index, header: true})
+		}
+		rows = append(rows, repositoryRow{index: index})
+	}
+	return rows
+}
+
+func repositoryWindow(rows []repositoryRow, selected, height int) int {
+	line := slices.Index(rows, repositoryRow{index: selected})
+	return max(0, min(line-height/2, len(rows)-height))
 }
 
 func (m Model) leftPaneView(width, height int) string {
@@ -562,6 +664,9 @@ func (m Model) footerView() string {
 		return ansi.Truncate(lipgloss.NewStyle().Foreground(themeColor(m.palette().Success)).Render(m.snackbar), m.width, "")
 	}
 	legend := "? settings · help"
+	if m.mode == modeRepos || m.mode == modeRepoSearch {
+		legend = "/ search · enter open in browser · esc close"
+	}
 	return ansi.Truncate(lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(legend), m.width, "")
 }
 
@@ -629,6 +734,7 @@ func (m Model) keysView() string {
 			{"s", "open only / all states"},
 			{"b", "group PRs by repository"},
 			{"p", "toggle preview"},
+			{"z", "your repositories · Enter opens in browser"},
 			{"?", "settings and help"},
 			{"q / Ctrl+c", "quit"},
 		}},

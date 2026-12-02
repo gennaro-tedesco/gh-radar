@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,7 +23,7 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	next, command := m.update(message)
 	model := next.(Model)
 	pr, selected := model.selectedPR()
-	commands := []tea.Cmd{command, model.requestClosedBy(pr, selected), model.requestSelectedDescription(pr, selected), model.flushCache()}
+	commands := []tea.Cmd{command, model.requestClosedBy(pr, selected), model.requestSelectedDescription(pr, selected), model.requestSelectedReadme(), model.flushCache()}
 	if model.loadingDescriptions() && !model.spinning {
 		model.spinning = true
 		commands = append(commands, model.spinner.Tick)
@@ -103,7 +104,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.store = store.New(msg.account)
 		m.status = "Authenticated"
-		commands := []tea.Cmd{m.beginRefresh()}
+		commands := []tea.Cmd{m.beginRefresh(), m.requestRepositories()}
 		if !m.noCache {
 			path, err := store.CachePath(msg.account)
 			if err == nil {
@@ -116,9 +117,19 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil && !ignorableCacheError(msg.err) {
 			m.lastError = msg.err
 		}
-		if msg.err == nil && !m.store.Baseline {
+		if msg.err != nil {
+			return m, nil
+		}
+		fresh := m.store.Repositories
+		if !m.store.Baseline {
 			m.store = msg.state
 			m.status = "Loaded cache · refreshing…"
+		}
+		if m.reposLoaded {
+			m.store.Repositories = fresh
+		} else {
+			m.store.Repositories = msg.state.Repositories
+			m.reposLoaded = len(msg.state.Repositories) > 0
 		}
 		return m, nil
 	case organizationsLoadedMsg:
@@ -127,6 +138,47 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.orgsRequested = false
 		} else {
 			m.organizations = msg.values
+		}
+		return m, nil
+	case repositoriesLoadedMsg:
+		if msg.err != nil {
+			m.reposErr = msg.err
+			m.reposRequested = false
+			return m, nil
+		}
+		current, selected := m.selectedRepository()
+		login := m.store.Account.Login
+		slices.SortStableFunc(msg.values, func(a, b domain.Repository) int {
+			if (a.Owner == login) != (b.Owner == login) {
+				if a.Owner == login {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(strings.ToLower(a.FullName), strings.ToLower(b.FullName))
+		})
+		m.store.Repositories, m.reposLoaded, m.reposErr = msg.values, true, nil
+		m.cacheDirty = true
+		if selected {
+			for index, repository := range m.filteredRepositories() {
+				if repository.FullName == current.FullName {
+					m.repoSelected = index
+					break
+				}
+			}
+		}
+		return m, nil
+	case readmeLoadedMsg:
+		if m.readmes == nil {
+			m.readmes = make(map[string]string)
+		}
+		switch {
+		case msg.err != nil:
+			m.readmes[msg.repository] = "_README could not be loaded._"
+		case msg.body == "":
+			m.readmes[msg.repository] = "_No README._"
+		default:
+			m.readmes[msg.repository] = msg.body
 		}
 		return m, nil
 	case refreshTabResultMsg:
@@ -255,6 +307,12 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if m.mode == modeSearch {
 		return m.updateSearch(key)
+	}
+	if m.mode == modeRepos {
+		return m.updateRepos(key)
+	}
+	if m.mode == modeRepoSearch {
+		return m.updateRepoSearch(key)
 	}
 	if m.mode == modeConfirmAll {
 		if key.String() == "y" {
@@ -386,6 +444,56 @@ func (m Model) updateSearch(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) updateRepos(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch key.String() {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "esc":
+		if m.repoFilter == "" {
+			m.mode = modeNormal
+		} else {
+			m.repoFilter = ""
+			m.repoSelected = 0
+		}
+	case "z", "q":
+		m.mode = modeNormal
+	case "up", "k":
+		m.repoSelected = max(0, m.repoSelected-1)
+	case "down", "j":
+		m.repoSelected = max(0, min(m.repoSelected+1, len(m.filteredRepositories())-1))
+	case "/":
+		m.mode = modeRepoSearch
+	case "enter":
+		if repository, ok := m.selectedRepository(); ok {
+			return m, openURL(repository.URL)
+		}
+	}
+	return m, nil
+}
+
+func (m Model) updateRepoSearch(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch key.String() {
+	case "esc":
+		m.repoFilter = ""
+		m.repoSelected = 0
+		m.mode = modeRepos
+	case "enter", "down":
+		m.mode = modeRepos
+	case "backspace":
+		value := []rune(m.repoFilter)
+		if len(value) > 0 {
+			m.repoFilter = string(value[:len(value)-1])
+			m.repoSelected = 0
+		}
+	default:
+		if key.Key().Text != "" {
+			m.repoFilter += key.Key().Text
+			m.repoSelected = 0
+		}
+	}
+	return m, nil
+}
+
 func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	pendingG := m.pendingG
 	m.pendingG = false
@@ -456,6 +564,9 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.snackbarGeneration++
 		m.snackbar = fmt.Sprintf("Dismissed %s#%d", pr.Repository, pr.Number)
 		return m, tea.Batch(m.persist(), expireSnackbar(m.snackbarGeneration))
+	case "z":
+		m.mode = modeRepos
+		return m, m.requestRepositories()
 	case "A":
 		m.mode = modeConfirmAll
 	case "enter":
@@ -472,6 +583,9 @@ func (m Model) updateMouse(message tea.MouseMsg) (tea.Model, tea.Cmd) {
 	mouse := message.Mouse()
 	if m.mode == modeSettings {
 		return m.updateSettingsMouse(message)
+	}
+	if m.mode == modeRepos || m.mode == modeRepoSearch {
+		return m.updateRepositoryMouse(message)
 	}
 	switch message.(type) {
 	case tea.MouseWheelMsg:
@@ -527,6 +641,43 @@ func (m Model) updateSettingsMouse(message tea.MouseMsg) (tea.Model, tea.Cmd) {
 		m.settings.Cursor = row
 	}
 	return m, nil
+}
+
+func (m Model) updateRepositoryMouse(message tea.MouseMsg) (tea.Model, tea.Cmd) {
+	mouse := message.Mouse()
+	last := max(0, len(m.filteredRepositories())-1)
+	switch message.(type) {
+	case tea.MouseWheelMsg:
+		switch mouse.Button {
+		case tea.MouseWheelUp:
+			m.repoSelected = max(0, min(m.repoSelected, last)-1)
+		case tea.MouseWheelDown:
+			m.repoSelected = min(m.repoSelected+1, last)
+		}
+	case tea.MouseClickMsg:
+		if mouse.Button == tea.MouseLeft {
+			m.selectRepositoryAt(mouse.X, mouse.Y)
+		}
+	}
+	return m, nil
+}
+
+func (m *Model) selectRepositoryAt(x, y int) {
+	leftWidth, _, _, bodyHeight := m.paneSizes()
+	values := m.filteredRepositories()
+	if x >= leftWidth || !m.reposLoaded || len(values) == 0 {
+		return
+	}
+	searchHeight := lipgloss.Height(m.searchBox(leftWidth, "", "", false, ""))
+	listTop := lipgloss.Height(m.tabsView()) - 1 + searchHeight + 1
+	height := max(1, bodyHeight-searchHeight-1)
+	rows := repositoryRows(values)
+	line := y - listTop
+	position := repositoryWindow(rows, min(max(0, m.repoSelected), len(values)-1), height) + line
+	if line < 0 || line >= height || position >= len(rows) || rows[position].header {
+		return
+	}
+	m.repoSelected = rows[position].index
 }
 
 func (m *Model) selectRowAt(x, y int) {

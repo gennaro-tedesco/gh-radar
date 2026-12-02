@@ -33,6 +33,24 @@ func loadOrganizations(client *ghapi.Client) tea.Cmd {
 	}
 }
 
+func loadRepositories(client *ghapi.Client) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		values, err := client.Repositories(ctx)
+		return repositoriesLoadedMsg{values: values, err: err}
+	}
+}
+
+func loadReadme(client *ghapi.Client, repository string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		body, err := client.Readme(ctx, repository)
+		return readmeLoadedMsg{repository: repository, body: body, err: err}
+	}
+}
+
 func refreshTab(client *ghapi.Client, login string, tab domain.Tab, historyWindow time.Duration, openOnly bool, generation uint64) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

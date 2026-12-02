@@ -4,11 +4,15 @@ package github
 
 import (
 	"context"
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
 
+	"github.com/cli/go-gh/v2/pkg/api"
+	graphql "github.com/cli/shurcooL-graphql"
 	"github.com/gennaro-tedesco/gh-radar/internal/domain"
 )
 
@@ -86,6 +90,58 @@ func (c *Client) repositoryOrganizations(ctx context.Context, found map[string]*
 			return nil
 		}
 	}
+}
+
+func (c *Client) Repositories(ctx context.Context) ([]domain.Repository, error) {
+	var result []domain.Repository
+	var after *graphql.String
+	for {
+		var query struct {
+			Viewer struct {
+				Repositories struct {
+					PageInfo struct {
+						HasNextPage bool
+						EndCursor   string
+					}
+					Nodes []struct {
+						NameWithOwner string
+						URL           string
+						Owner         struct{ Login string }
+					}
+				} `graphql:"repositories(first: 100, after: $after, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER])"`
+			}
+		}
+		if err := c.query(ctx, "ViewerRepositories", &query, map[string]any{"after": after}); err != nil {
+			return nil, err
+		}
+		page := query.Viewer.Repositories
+		for _, node := range page.Nodes {
+			result = append(result, domain.Repository{FullName: node.NameWithOwner, Owner: node.Owner.Login, URL: node.URL})
+		}
+		if !page.PageInfo.HasNextPage {
+			return result, nil
+		}
+		next := graphql.String(page.PageInfo.EndCursor)
+		after = &next
+	}
+}
+
+func (c *Client) Readme(ctx context.Context, fullName string) (string, error) {
+	var value struct {
+		Content string `json:"content"`
+	}
+	if err := c.rest.DoWithContext(ctx, http.MethodGet, "repos/"+fullName+"/readme", nil, &value); err != nil {
+		var httpErr *api.HTTPError
+		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
+			return "", nil
+		}
+		return "", authHint(c.host, err)
+	}
+	body, err := base64.StdEncoding.DecodeString(value.Content)
+	if err != nil {
+		return "", err
+	}
+	return cleanText(string(body)), nil
 }
 
 func ensureOrganization(found map[string]*domain.Organization, login string) *domain.Organization {

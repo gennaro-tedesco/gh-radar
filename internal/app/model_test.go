@@ -1008,3 +1008,260 @@ func TestDescriptionErrorDoesNotRetryOnEveryUpdate(t *testing.T) {
 		t.Fatal("failure not shown in overview")
 	}
 }
+
+func repositoryModel(t *testing.T) Model {
+	t.Helper()
+	updated, _ := testModel().Update(key("z"))
+	model := updated.(Model)
+	if model.mode != modeRepos {
+		t.Fatalf("z did not open repository panel, mode %d", model.mode)
+	}
+	updated, _ = model.Update(repositoriesLoadedMsg{values: []domain.Repository{
+		{FullName: "acme/web", Owner: "acme", URL: "https://github.com/acme/web"},
+		{FullName: "me/dots", Owner: "me", URL: "https://github.com/me/dots"},
+		{FullName: "acme/api", Owner: "acme", URL: "https://github.com/acme/api"},
+	}})
+	return updated.(Model)
+}
+
+func TestRepositoryPanelGroupsPersonalFirst(t *testing.T) {
+	model := repositoryModel(t)
+	var names []string
+	for _, repository := range model.filteredRepositories() {
+		names = append(names, repository.FullName)
+	}
+	if !slices.Equal(names, []string{"me/dots", "acme/api", "acme/web"}) {
+		t.Fatalf("unexpected order %v", names)
+	}
+	view := ansi.Strip(model.View().Content)
+	personal, acme := strings.Index(view, "\nPersonal"), strings.Index(view, "\nacme ")
+	if personal < 0 || acme < personal || !strings.Contains(view, "\n▶ dots") {
+		t.Fatalf("panel not grouped:\n%s", view)
+	}
+}
+
+func TestRepositoryPanelSearchAndOpen(t *testing.T) {
+	model := repositoryModel(t)
+	for _, value := range []string{"/", "w", "e", "b"} {
+		updated, _ := model.Update(key(value))
+		model = updated.(Model)
+	}
+	values := model.filteredRepositories()
+	if model.mode != modeRepoSearch || len(values) != 1 || values[0].FullName != "acme/web" {
+		t.Fatalf("search did not filter repositories: mode %d, %v", model.mode, values)
+	}
+	updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	model = updated.(Model)
+	if model.mode != modeRepos {
+		t.Fatal("enter did not leave repository search")
+	}
+	_, command := model.updateRepos(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	if command == nil {
+		t.Fatal("enter did not open selected repository")
+	}
+	updated, _ = model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEscape}))
+	if updated.(Model).mode != modeRepos || updated.(Model).repoFilter != "" {
+		t.Fatal("esc did not clear the repository filter")
+	}
+}
+
+func TestRepositoryPanelReplacesPullRequestListWithSameGeometry(t *testing.T) {
+	model := repositoryModel(t)
+	normal := testModel().withVisibleKeys()
+	dashboard := ansi.Strip(normal.dashboardView())
+	view := ansi.Strip(model.withVisibleKeys().dashboardView())
+	if strings.Count(view, "\n") != strings.Count(dashboard, "\n") {
+		t.Fatalf("repository view height %d differs from dashboard %d", strings.Count(view, "\n"), strings.Count(dashboard, "\n"))
+	}
+	if strings.Contains(view, "acme/api #42") || !strings.Contains(view, "Filter repositories…") {
+		t.Fatalf("pull request list not replaced:\n%s", view)
+	}
+	if !strings.Contains(view, "me/dots") || !strings.Contains(view, "Loading README…") {
+		t.Fatalf("preview does not show selected repository README:\n%s", view)
+	}
+	updated, _ := model.Update(readmeLoadedMsg{repository: "me/dots", body: "# Dotfiles\n\nmy configuration"})
+	view = ansi.Strip(updated.(Model).withVisibleKeys().dashboardView())
+	if !strings.Contains(view, "my configuration") {
+		t.Fatalf("README not rendered in preview:\n%s", view)
+	}
+	updated, _ = updated.(Model).Update(readmeLoadedMsg{repository: "me/dots"})
+	if !strings.Contains(ansi.Strip(updated.(Model).withVisibleKeys().dashboardView()), "No README.") {
+		t.Fatal("missing README not reported")
+	}
+}
+
+func TestRepositorySearchEscReturnsToAllRepositories(t *testing.T) {
+	escape := tea.KeyPressMsg(tea.Key{Code: tea.KeyEscape})
+	for _, confirm := range []bool{false, true} {
+		model := repositoryModel(t)
+		for _, value := range []string{"/", "w", "e", "b"} {
+			updated, _ := model.Update(key(value))
+			model = updated.(Model)
+		}
+		if confirm {
+			updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+			model = updated.(Model)
+		}
+		updated, _ := model.Update(escape)
+		model = updated.(Model)
+		if model.mode != modeRepos || model.repoFilter != "" || len(model.filteredRepositories()) != 3 {
+			t.Fatalf("confirm=%v: esc did not return to all repositories: mode %d, filter %q", confirm, model.mode, model.repoFilter)
+		}
+		updated, _ = model.Update(escape)
+		if updated.(Model).mode != modeNormal {
+			t.Fatalf("confirm=%v: esc without filter did not close panel", confirm)
+		}
+	}
+}
+
+func TestRepositoryPanelMouseScrollAndClick(t *testing.T) {
+	model := repositoryModel(t)
+	updated, _ := model.Update(tea.MouseWheelMsg(tea.Mouse{Button: tea.MouseWheelDown}))
+	model = updated.(Model)
+	if repository, _ := model.selectedRepository(); repository.FullName != "acme/api" {
+		t.Fatalf("wheel down selected %s", repository.FullName)
+	}
+	updated, _ = model.Update(tea.MouseWheelMsg(tea.Mouse{Button: tea.MouseWheelUp}))
+	model = updated.(Model)
+	if repository, _ := model.selectedRepository(); repository.FullName != "me/dots" {
+		t.Fatalf("wheel up selected %s", repository.FullName)
+	}
+	lineOf := func(prefix string) int {
+		for index, line := range strings.Split(ansi.Strip(model.withVisibleKeys().dashboardView()), "\n") {
+			if strings.HasPrefix(line, prefix) {
+				return index
+			}
+		}
+		t.Fatalf("line %q not rendered", prefix)
+		return -1
+	}
+	updated, _ = model.Update(tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: 3, Y: lineOf("  web")}))
+	model = updated.(Model)
+	if repository, _ := model.selectedRepository(); repository.FullName != "acme/web" {
+		t.Fatalf("click selected %s", repository.FullName)
+	}
+	updated, _ = model.Update(tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: 3, Y: lineOf("acme ")}))
+	if repository, _ := updated.(Model).selectedRepository(); repository.FullName != "acme/web" {
+		t.Fatalf("clicking a group header changed selection to %s", repository.FullName)
+	}
+}
+
+func TestRepositorySearchMatchesNameOnlyAndArrowDownEntersList(t *testing.T) {
+	model := repositoryModel(t)
+	for _, value := range []string{"/", "a", "c", "m", "e"} {
+		updated, _ := model.Update(key(value))
+		model = updated.(Model)
+	}
+	if values := model.filteredRepositories(); len(values) != 0 {
+		t.Fatalf("organisation name matched repositories %v", values)
+	}
+	model.repoFilter = "api"
+	updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	model = updated.(Model)
+	repository, _ := model.selectedRepository()
+	if model.mode != modeRepos || model.repoFilter != "api" || repository.FullName != "acme/api" {
+		t.Fatalf("arrow down did not enter filtered list: mode %d, filter %q, selected %s", model.mode, model.repoFilter, repository.FullName)
+	}
+}
+
+func TestRepositorySearchHidesSelectionUntilListIsFocused(t *testing.T) {
+	model := repositoryModel(t)
+	updated, _ := model.Update(key("/"))
+	model = updated.(Model)
+	if view := ansi.Strip(model.withVisibleKeys().dashboardView()); strings.Contains(view, "▶") {
+		t.Fatalf("selection shown while typing in search bar:\n%s", view)
+	}
+	updated, _ = model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	if view := ansi.Strip(updated.(Model).withVisibleKeys().dashboardView()); !strings.Contains(view, "\n▶ dots") {
+		t.Fatalf("first arrow down did not select first repository:\n%s", view)
+	}
+}
+
+func TestCachedRepositoriesShowImmediatelyAndRefreshKeepsSelection(t *testing.T) {
+	model := testModel()
+	model.store.Baseline = false
+	cached := store.New(model.store.Account)
+	cached.Repositories = []domain.Repository{
+		{FullName: "me/dots", Owner: "me"},
+		{FullName: "acme/web", Owner: "acme"},
+	}
+	updated, _ := model.Update(cacheLoadedMsg{state: cached})
+	updated, _ = updated.(Model).Update(key("z"))
+	model = updated.(Model)
+	model.repoSelected = 1
+	if !model.reposLoaded || !strings.Contains(ansi.Strip(model.withVisibleKeys().dashboardView()), "▶ web") {
+		t.Fatalf("cached repositories not shown immediately:\n%s", ansi.Strip(model.withVisibleKeys().dashboardView()))
+	}
+	model.cachePath = t.TempDir() + "/state.json"
+	updated, command := model.Update(repositoriesLoadedMsg{values: []domain.Repository{
+		{FullName: "me/dots", Owner: "me"},
+		{FullName: "acme/api", Owner: "acme"},
+		{FullName: "acme/web", Owner: "acme"},
+	}})
+	model = updated.(Model)
+	if repository, _ := model.selectedRepository(); repository.FullName != "acme/web" || len(model.store.Repositories) != 3 {
+		t.Fatalf("refresh lost selection or list: selected %s, %d repositories", repository.FullName, len(model.store.Repositories))
+	}
+	runCommand(command)
+	saved, err := store.LoadCache(model.cachePath, model.store.Account)
+	if err != nil || len(saved.Repositories) != 3 {
+		t.Fatalf("refreshed repositories not persisted: %v, %v", err, saved.Repositories)
+	}
+}
+
+func TestLateCacheDoesNotOverwriteFreshRepositories(t *testing.T) {
+	model := testModel()
+	model.store.Baseline = false
+	updated, _ := model.Update(repositoriesLoadedMsg{values: []domain.Repository{{FullName: "me/fresh", Owner: "me"}}})
+	stale := store.New(model.store.Account)
+	stale.Repositories = []domain.Repository{{FullName: "me/stale", Owner: "me"}}
+	updated, _ = updated.(Model).Update(cacheLoadedMsg{state: stale})
+	if repositories := updated.(Model).store.Repositories; len(repositories) != 1 || repositories[0].FullName != "me/fresh" {
+		t.Fatalf("stale cache overwrote fresh repositories: %v", repositories)
+	}
+}
+
+func runCommand(command tea.Cmd) {
+	if command == nil {
+		return
+	}
+	if batch, ok := command().(tea.BatchMsg); ok {
+		for _, inner := range batch {
+			runCommand(inner)
+		}
+	}
+}
+
+func TestSearchRequiresContiguousTermsInAnyOrder(t *testing.T) {
+	model := testModel()
+	model.store.Repositories = []domain.Repository{
+		{FullName: "acme/admin-dashboard", Owner: "acme"},
+		{FullName: "acme/keycloak-poc-advisor-fe-dummy", Owner: "acme"},
+		{FullName: "acme/asdf-tools", Owner: "acme"},
+	}
+	cases := map[string][]string{
+		"asd":        {"acme/asdf-tools"},
+		"ASD":        {"acme/asdf-tools"},
+		"a s d":      {"acme/admin-dashboard", "acme/keycloak-poc-advisor-fe-dummy", "acme/asdf-tools"},
+		"dash admin": {"acme/admin-dashboard"},
+		"acme":       nil,
+	}
+	for query, want := range cases {
+		model.repoFilter = query
+		var got []string
+		for _, repository := range model.filteredRepositories() {
+			got = append(got, repository.FullName)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("query %q: got %v, want %v", query, got, want)
+		}
+	}
+	model.filters[domain.TabMine] = "ne"
+	if keys := model.filtered(domain.TabMine); len(keys) != 1 || model.store.Entities[keys[0]].Title != "One" {
+		t.Fatalf("pull request search is not contiguous: %d matches", len(keys))
+	}
+	model.filters[domain.TabMine] = "main one"
+	if keys := model.filtered(domain.TabMine); len(keys) != 1 || model.store.Entities[keys[0]].Title != "One" {
+		t.Fatalf("pull request search did not require every term: %d matches", len(keys))
+	}
+}

@@ -17,6 +17,7 @@ func TestCacheRoundTripAndAccountIsolation(t *testing.T) {
 	state.Entities[key] = domain.PullRequest{Key: key, Repository: "acme/api", Number: 1}
 	state.SetDescriptions(map[domain.PRKey]string{key: "## Summary"})
 	state.Tabs[domain.TabMine] = []domain.PRKey{key}
+	state.Repositories = []domain.Repository{{FullName: "acme/api", Owner: "acme", URL: "https://github.com/acme/api"}}
 	path := filepath.Join(t.TempDir(), "cache", "state.json")
 	if err := SaveCache(path, state); err != nil {
 		t.Fatal(err)
@@ -33,6 +34,9 @@ func TestCacheRoundTripAndAccountIsolation(t *testing.T) {
 	}
 	if got.Descriptions[key] != "## Summary" {
 		t.Fatal("description did not survive cache round trip")
+	}
+	if len(got.Repositories) != 1 || got.Repositories[0] != state.Repositories[0] {
+		t.Fatalf("repositories did not survive cache round trip: %v", got.Repositories)
 	}
 	if _, err := LoadCache(path, domain.Account{Host: "github.com", Login: "other"}); err == nil {
 		t.Fatal("expected account mismatch")

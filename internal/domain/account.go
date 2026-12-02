@@ -15,3 +15,9 @@ type Organization struct {
 	ViaRepository    bool   `json:"viaRepository"`
 	RepositoryAccess int    `json:"repositoryAccess"`
 }
+
+type Repository struct {
+	FullName string `json:"fullName"`
+	Owner    string `json:"owner"`
+	URL      string `json:"url"`
+}

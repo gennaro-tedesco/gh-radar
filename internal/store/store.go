@@ -24,6 +24,7 @@ type State struct {
 	Total        [domain.TabCount]int                `json:"total"`
 	Descriptions map[domain.PRKey]string             `json:"descriptions,omitempty"`
 	Dismissed    map[domain.PRKey]bool               `json:"dismissed,omitempty"`
+	Repositories []domain.Repository                 `json:"repositories,omitempty"`
 }
 
 func New(account domain.Account) State {

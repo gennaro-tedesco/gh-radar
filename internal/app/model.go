@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"charm.land/bubbles/v2/list"
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -25,6 +24,8 @@ const (
 	modeSearch
 	modeSettings
 	modeConfirmAll
+	modeRepos
+	modeRepoSearch
 )
 
 type Model struct {
@@ -36,6 +37,12 @@ type Model struct {
 	store               store.State
 	organizations       []domain.Organization
 	orgsRequested       bool
+	reposRequested      bool
+	reposLoaded         bool
+	reposErr            error
+	repoFilter          string
+	repoSelected        int
+	readmes             map[string]string
 	tab                 domain.Tab
 	selected            [domain.TabCount]int
 	filters             [domain.TabCount]string
@@ -114,29 +121,39 @@ func (m Model) filtered(tab domain.Tab) []domain.PRKey {
 	if term == "" {
 		return append([]domain.PRKey(nil), keys...)
 	}
-	targets := make([]string, len(keys))
-	for index, key := range keys {
-		targets[index] = m.store.Entities[key].FilterValue()
+	matched := make([]domain.PRKey, 0, len(keys))
+	for _, key := range keys {
+		if matchesTerms(m.store.Entities[key].FilterValue(), term) {
+			matched = append(matched, key)
+		}
 	}
-	ranks := list.DefaultFilter(term, targets)
-	result := make([]domain.PRKey, 0, len(ranks))
+	result := make([]domain.PRKey, 0, len(matched))
 	numeric := strings.TrimPrefix(term, "#")
 	exact, err := strconv.Atoi(numeric)
 	if err == nil {
-		for _, rank := range ranks {
-			if m.store.Entities[keys[rank.Index]].Number == exact {
-				result = append(result, keys[rank.Index])
+		for _, key := range matched {
+			if m.store.Entities[key].Number == exact {
+				result = append(result, key)
 			}
 		}
 	}
-	for _, rank := range ranks {
-		key := keys[rank.Index]
+	for _, key := range matched {
 		if err == nil && m.store.Entities[key].Number == exact {
 			continue
 		}
 		result = append(result, key)
 	}
 	return result
+}
+
+func matchesTerms(value, query string) bool {
+	value = strings.ToLower(value)
+	for _, term := range strings.Fields(strings.ToLower(query)) {
+		if !strings.Contains(value, term) {
+			return false
+		}
+	}
+	return true
 }
 
 type listRow struct {
@@ -337,6 +354,55 @@ func (m *Model) requestOrganizations() tea.Cmd {
 	}
 	m.orgsRequested = true
 	return loadOrganizations(m.client)
+}
+
+func (m *Model) requestRepositories() tea.Cmd {
+	if m.client == nil || m.reposRequested {
+		return nil
+	}
+	m.reposRequested = true
+	m.reposErr = nil
+	return loadRepositories(m.client)
+}
+
+func (m Model) filteredRepositories() []domain.Repository {
+	term := strings.TrimSpace(m.repoFilter)
+	if term == "" {
+		return m.store.Repositories
+	}
+	result := make([]domain.Repository, 0, len(m.store.Repositories))
+	for _, repository := range m.store.Repositories {
+		if matchesTerms(strings.TrimPrefix(repository.FullName, repository.Owner+"/"), term) {
+			result = append(result, repository)
+		}
+	}
+	return result
+}
+
+func (m Model) selectedRepository() (domain.Repository, bool) {
+	values := m.filteredRepositories()
+	if len(values) == 0 {
+		return domain.Repository{}, false
+	}
+	return values[min(max(0, m.repoSelected), len(values)-1)], true
+}
+
+func (m *Model) requestSelectedReadme() tea.Cmd {
+	if m.client == nil || (m.mode != modeRepos && m.mode != modeRepoSearch) || !m.previewVisible {
+		return nil
+	}
+	repository, ok := m.selectedRepository()
+	if !ok {
+		return nil
+	}
+	if _, requested := m.readmes[repository.FullName]; requested {
+		return nil
+	}
+	if m.readmes == nil {
+		m.readmes = make(map[string]string)
+	}
+	m.readmes[repository.FullName] = ""
+	return loadReadme(m.client, repository.FullName)
 }
 
 type descriptionState int

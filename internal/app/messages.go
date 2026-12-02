@@ -21,6 +21,17 @@ type organizationsLoadedMsg struct {
 	err    error
 }
 
+type repositoriesLoadedMsg struct {
+	values []domain.Repository
+	err    error
+}
+
+type readmeLoadedMsg struct {
+	repository string
+	body       string
+	err        error
+}
+
 type refreshTabResultMsg struct {
 	generation uint64
 	tab        domain.Tab
