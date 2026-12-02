@@ -3,7 +3,7 @@
   <img width="150" height="150" src="logo.png">
   <br>
 </h1>
-<h4 align="center">keep your github activity on the radar</h4>
+<h4 align="center">Your github activity on the radar</h4>
 <h3 align="center">
   <a href="#Installation">Installation</a> •
   <a href="#Usage">Usage</a> •
@@ -41,7 +41,7 @@ Browse the list to see the repository, branch, PR number and title, approval sta
 
 ### Activity
 
-All three tabs are refreshed automatically: new comments, reviews, changes to checks and PR status are highlighted in the dashboard.
+Lists are refreshed automatically: new comments, reviews, changes to checks and PR status are highlighted in the dashboard with different colours, according to the event. PR preview shows the details of what changed since the last view.
 
 ### Repositories
 

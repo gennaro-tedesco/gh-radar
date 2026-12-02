@@ -537,6 +537,10 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.move(-1)
 	case "down", "j":
 		m.move(1)
+	case "pgup":
+		m.moveGroup(-1)
+	case "pgdown":
+		m.moveGroup(1)
 	case "tab", "ctrl+n":
 		m.cycleFocus(1)
 	case "shift+tab":
@@ -812,6 +816,31 @@ func (m *Model) move(delta int) {
 	}
 	index = min(max(0, index+delta), len(keys)-1)
 	m.selectKey(keys[index])
+}
+
+func (m *Model) moveGroup(delta int) {
+	if !m.groupByRepository || m.focus == 1 {
+		return
+	}
+	rows := m.listRows(m.tab)
+	starts := make([]int, 0)
+	for index, row := range rows {
+		if row.header {
+			starts = append(starts, index+1)
+		}
+	}
+	if len(starts) == 0 {
+		return
+	}
+	selected := m.selectedListRow(rows)
+	current := 0
+	for group, start := range starts {
+		if start <= selected {
+			current = group
+		}
+	}
+	target := min(max(0, current+delta), len(starts)-1)
+	m.selectKey(rows[starts[target]].key)
 }
 
 func (m *Model) cycleFocus(delta int) {

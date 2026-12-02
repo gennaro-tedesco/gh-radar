@@ -471,6 +471,49 @@ func TestGroupedNavigationMovesBetweenPullRequests(t *testing.T) {
 	}
 }
 
+func TestPageKeysMoveBetweenRepositoryGroups(t *testing.T) {
+	model := testModel()
+	first := model.store.Tabs[domain.TabMine][0]
+	nextRepository := model.store.Tabs[domain.TabMine][1]
+	second := domain.PullRequest{
+		Key: domain.PRKey{Host: "github.com", NodeID: "four"}, Repository: "acme/api",
+		Number: 43, Title: "Four", HeadBranch: "feature/four", BaseBranch: "main",
+		State: domain.StateOpen, UpdatedAt: time.Now(),
+	}
+	model.store.Entities[second.Key] = second
+	model.store.Tabs[domain.TabMine] = []domain.PRKey{first, nextRepository, second.Key}
+
+	selectedKey := func(current tea.Model) domain.PRKey {
+		pr, _ := current.(Model).selectedPR()
+		return pr.Key
+	}
+	pageDown := tea.KeyPressMsg(tea.Key{Code: tea.KeyPgDown})
+	pageUp := tea.KeyPressMsg(tea.Key{Code: tea.KeyPgUp})
+
+	updated, _ := model.Update(key("b"))
+	updated, _ = updated.Update(pageDown)
+	if got := selectedKey(updated); got != nextRepository {
+		t.Fatalf("PageDown selected %#v, want first PR of next group %#v", got, nextRepository)
+	}
+	updated, _ = updated.Update(pageDown)
+	if got := selectedKey(updated); got != nextRepository {
+		t.Fatalf("PageDown past last group selected %#v, want %#v", got, nextRepository)
+	}
+	updated, _ = updated.Update(pageUp)
+	if got := selectedKey(updated); got != first {
+		t.Fatalf("PageUp selected %#v, want first PR of previous group %#v", got, first)
+	}
+	updated, _ = updated.Update(pageUp)
+	if got := selectedKey(updated); got != first {
+		t.Fatalf("PageUp past first group selected %#v, want %#v", got, first)
+	}
+
+	ungrouped, _ := model.Update(pageDown)
+	if got := selectedKey(ungrouped); got != first {
+		t.Fatalf("PageDown without grouping selected %#v, want unchanged %#v", got, first)
+	}
+}
+
 func TestUnreadCommentShowsDotAndHighlightsCommentColumn(t *testing.T) {
 	model := testModel()
 	key := model.filtered(model.tab)[0]
