@@ -566,31 +566,40 @@ func (m Model) footerView() string {
 }
 
 func (m Model) settingsView() string {
-	rows := []string{
-		"Refresh interval     " + m.settings.Refresh,
-		"History window       " + historyLabel(m.settings.History),
-		"Icons                " + m.settings.IconMode,
-		"Show preview         " + boolLabel(m.settings.ShowPreview),
-		"Color scheme         " + m.settings.Theme,
-		"Group by repository  " + boolLabel(m.settings.Grouped),
+	entries := [][2]string{
+		{"Refresh interval", m.settings.Refresh},
+		{"History window", historyLabel(m.settings.History)},
+		{"Icons", m.settings.IconMode},
+		{"Show preview", boolLabel(m.settings.ShowPreview)},
+		{"Color scheme", m.settings.Theme},
+		{"Group by repository", boolLabel(m.settings.Grouped)},
 	}
-	rowWidth := 0
-	for _, row := range rows {
-		rowWidth = max(rowWidth, lipgloss.Width(row))
-	}
-	for index, row := range rows {
+	const labelWidth = 22
+	const valueWidth = 14
+	rowWidth := 2 + labelWidth + 2 + valueWidth + 2
+	palette := m.palette()
+	muted := lipgloss.NewStyle().Foreground(themeColor(palette.Muted))
+	rows := make([]string, len(entries))
+	for index, entry := range entries {
 		if index == m.settings.Cursor {
-			rows[index] = lipgloss.NewStyle().Foreground(themeColor(m.palette().Text)).Background(themeColor(m.palette().Highlight)).Render("› " + fitLine(row, rowWidth))
+			value := "‹ " + fitLine(entry[1], valueWidth) + " ›"
+			rows[index] = lipgloss.NewStyle().Bold(true).Foreground(themeColor(palette.Text)).Background(themeColor(palette.Highlight)).
+				Render("› " + fitLine(entry[0], labelWidth) + value)
 		} else {
-			rows[index] = "  " + row
+			rows[index] = "  " + muted.Render(fitLine(entry[0], labelWidth)) + "  " + lipgloss.NewStyle().Foreground(themeColor(palette.Accent)).Render(entry[1])
 		}
 	}
-	heading := lipgloss.NewStyle().Bold(true).Foreground(themeColor(m.palette().Accent))
-	left := heading.Render("Settings") + "\n\n" + strings.Join(rows, "\n") + "\n\n" +
-		heading.Render("Account and organizations") + "\n\n" + strings.Join(m.accountLines(), "\n") +
-		"\n\n↑↓ Select · ←→ Change · Enter Save · Esc Cancel"
-	right := heading.Render("Keys") + "\n\n" + m.keysView()
-	return lipgloss.JoinHorizontal(lipgloss.Top, left, "      ", right)
+	section := func(title string, width int) string {
+		return lipgloss.NewStyle().Bold(true).Foreground(themeColor(palette.Accent)).Render(title) + "\n" +
+			muted.Render(strings.Repeat("─", width))
+	}
+	keys := m.keysView()
+	keysWidth := lipgloss.Width(keys)
+	left := section("Settings", rowWidth) + "\n" + strings.Join(rows, "\n") + "\n\n" +
+		section("Account", rowWidth) + "\n" + strings.Join(m.accountLines(), "\n") + "\n\n" +
+		muted.Render("↑↓ select · ←→ change · enter save · esc cancel")
+	right := section("Keys", keysWidth) + "\n" + keys
+	return lipgloss.JoinHorizontal(lipgloss.Top, left, strings.Repeat(" ", 6), right)
 }
 
 func (m Model) keysView() string {
