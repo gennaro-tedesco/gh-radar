@@ -100,7 +100,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.store = store.New(msg.account)
 		m.status = "Authenticated"
-		commands := []tea.Cmd{loadOrganizations(m.client), m.beginRefresh()}
+		commands := []tea.Cmd{m.beginRefresh()}
 		if !m.noCache {
 			path, err := store.CachePath(msg.account)
 			if err == nil {
@@ -118,6 +118,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case organizationsLoadedMsg:
 		if msg.err != nil {
 			m.lastError = msg.err
+			m.orgsRequested = false
 		} else {
 			m.organizations = msg.values
 		}
@@ -189,12 +190,17 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.store.MergeDetails(msg.items, time.Now())
 			m.store.Baseline = baseline
-			if m.details == nil {
-				m.details = make(map[domain.PRKey]domain.PullRequest)
+			if m.hydrated == nil {
+				m.hydrated = make(map[domain.PRKey]hydrationMark)
 			}
+			bodies := make(map[domain.PRKey]string, len(msg.bodies))
 			for _, item := range msg.items {
-				m.details[item.Key] = item
+				m.hydrated[item.Key] = hydrationMark{updatedAt: item.UpdatedAt, headOID: item.HeadOID}
+				if body, ok := msg.bodies[item.Key.NodeID]; ok {
+					bodies[item.Key] = body
+				}
 			}
+			m.store.SetDescriptions(bodies)
 		}
 		m.hydrationIndex++
 		if m.hydrationIndex < len(m.hydrationQueue) {
@@ -447,7 +453,7 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "?":
 		m.mode = modeSettings
 		m.settings = ui.NewSettings(m.config, m.width, m.height)
-		return m, nil
+		return m, m.requestOrganizations()
 	case "a":
 		if pr, ok := m.selectedPR(); ok {
 			m.store.TogglePR(pr.Key)

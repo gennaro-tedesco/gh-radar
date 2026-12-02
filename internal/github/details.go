@@ -4,24 +4,21 @@ package github
 
 import (
 	"context"
-	"errors"
+	"fmt"
 
 	graphql "github.com/cli/shurcooL-graphql"
 	"github.com/gennaro-tedesco/gh-glance/internal/domain"
 )
 
-const detailBatchSize = 10
+const (
+	DetailBatchSize      = 25
+	DescriptionBatchSize = 50
+)
 
-func (c *Client) Hydrate(ctx context.Context, nodeIDs []string) ([]domain.PullRequest, error) {
-	if len(nodeIDs) == 0 {
-		return nil, nil
-	}
-	if len(nodeIDs) > detailBatchSize {
-		return nil, errors.New("detail batch exceeds 10 pull requests")
-	}
-	ids := make([]graphql.ID, len(nodeIDs))
-	for index, id := range nodeIDs {
-		ids[index] = graphql.ID(id)
+func (c *Client) Hydrate(ctx context.Context, nodeIDs []string) ([]domain.PullRequest, map[string]string, error) {
+	ids, err := batchIDs(nodeIDs, DetailBatchSize)
+	if err != nil || len(ids) == 0 {
+		return nil, nil, err
 	}
 	var query struct {
 		Nodes []struct {
@@ -29,15 +26,17 @@ func (c *Client) Hydrate(ctx context.Context, nodeIDs []string) ([]domain.PullRe
 		} `graphql:"nodes(ids: $ids)"`
 	}
 	if err := c.query(ctx, "HydratePullRequests", &query, map[string]any{"ids": ids}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	result := make([]domain.PullRequest, 0, len(query.Nodes))
+	items := make([]domain.PullRequest, 0, len(query.Nodes))
+	bodies := make(map[string]string, len(query.Nodes))
 	for _, node := range query.Nodes {
 		if node.PullRequest.ID != "" {
-			result = append(result, node.PullRequest.toDomain(c.host))
+			items = append(items, node.PullRequest.toDomain(c.host))
+			bodies[node.PullRequest.ID] = cleanText(node.PullRequest.Body)
 		}
 	}
-	return result, nil
+	return items, bodies, nil
 }
 
 func (c *Client) ClosedBy(ctx context.Context, nodeID string) (string, error) {
@@ -69,18 +68,10 @@ func (c *Client) ClosedBy(ctx context.Context, nodeID string) (string, error) {
 	return "", nil
 }
 
-const DescriptionBatchSize = 50
-
 func (c *Client) Descriptions(ctx context.Context, nodeIDs []string) (map[string]string, error) {
-	if len(nodeIDs) == 0 {
-		return nil, nil
-	}
-	if len(nodeIDs) > DescriptionBatchSize {
-		return nil, errors.New("description batch exceeds 50 pull requests")
-	}
-	ids := make([]graphql.ID, len(nodeIDs))
-	for index, id := range nodeIDs {
-		ids[index] = graphql.ID(id)
+	ids, err := batchIDs(nodeIDs, DescriptionBatchSize)
+	if err != nil || len(ids) == 0 {
+		return nil, err
 	}
 	var query struct {
 		Nodes []struct {
@@ -100,4 +91,15 @@ func (c *Client) Descriptions(ctx context.Context, nodeIDs []string) (map[string
 		}
 	}
 	return result, nil
+}
+
+func batchIDs(nodeIDs []string, limit int) ([]graphql.ID, error) {
+	if len(nodeIDs) > limit {
+		return nil, fmt.Errorf("batch of %d pull requests exceeds %d", len(nodeIDs), limit)
+	}
+	ids := make([]graphql.ID, len(nodeIDs))
+	for index, id := range nodeIDs {
+		ids[index] = graphql.ID(id)
+	}
+	return ids, nil
 }

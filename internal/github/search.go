@@ -38,23 +38,7 @@ type TabDiscovery struct {
 	Rate    RateLimit
 }
 
-func (c *Client) Discover(ctx context.Context, login string, historyWindow time.Duration, allHistory, openOnly bool) (Discovery, error) {
-	var result Discovery
-	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
-		found, err := c.DiscoverTab(ctx, login, tab, historyWindow, allHistory, openOnly)
-		if err != nil {
-			return Discovery{}, err
-		}
-		result.ByTab[tab] = found.Items
-		result.Total[tab] = found.Total
-		result.Partial[tab] = found.Partial
-		result.Rate = found.Rate
-	}
-	result.FinishedAt = time.Now()
-	return result, nil
-}
-
-func (c *Client) DiscoverTab(ctx context.Context, login string, tab domain.Tab, historyWindow time.Duration, allHistory, openOnly bool) (TabDiscovery, error) {
+func (c *Client) DiscoverTab(ctx context.Context, login string, tab domain.Tab, historyWindow time.Duration, openOnly bool) (TabDiscovery, error) {
 	qualifiers := [domain.TabCount]string{
 		"is:pr author:" + login,
 		"is:pr review-requested:" + login,
@@ -67,29 +51,12 @@ func (c *Client) DiscoverTab(ctx context.Context, login string, tab domain.Tab, 
 	if openOnly {
 		qualifier += " is:open"
 	}
-	parts := []string{qualifier}
-	if !allHistory {
-		since := time.Now().Add(-historyWindow).Format("2006-01-02")
-		parts = []string{qualifier + " updated:>=" + since}
+	since := time.Now().Add(-historyWindow).Format("2006-01-02")
+	items, total, partial, rate, err := c.search(ctx, qualifier+" updated:>="+since)
+	if err != nil {
+		return TabDiscovery{}, fmt.Errorf("%s: %w", tab, err)
 	}
-	var result TabDiscovery
-	seen := make(map[domain.PRKey]bool)
-	for _, part := range parts {
-		items, total, partial, rate, err := c.search(ctx, part)
-		if err != nil {
-			return TabDiscovery{}, fmt.Errorf("%s: %w", tab, err)
-		}
-		for _, item := range items {
-			if !seen[item.Key] {
-				result.Items = append(result.Items, item)
-				seen[item.Key] = true
-			}
-		}
-		result.Total += total
-		result.Partial = result.Partial || partial
-		result.Rate = rate
-	}
-	return result, nil
+	return TabDiscovery{Items: items, Total: total, Partial: partial, Rate: rate}, nil
 }
 
 func (c *Client) search(ctx context.Context, search string) ([]domain.PullRequest, int, bool, RateLimit, error) {
@@ -147,7 +114,7 @@ func (c *Client) searchPage(ctx context.Context, search string, after *graphql.S
 	return query, err
 }
 
-type summaryPullRequestDTO struct {
+type pullRequestFields struct {
 	ID             string
 	Number         int
 	Title          string
@@ -164,38 +131,33 @@ type summaryPullRequestDTO struct {
 	HeadRefOid     string
 	Author         struct{ Login string }
 	Repository     struct{ NameWithOwner string }
-	Comments       struct{ TotalCount int }
 }
 
-func (value summaryPullRequestDTO) toDomain(host string) domain.PullRequest {
+func (value pullRequestFields) toDomain(host string) domain.PullRequest {
 	return domain.PullRequest{
 		Key: domain.PRKey{Host: host, NodeID: value.ID}, Repository: value.Repository.NameWithOwner,
 		Number: value.Number, Title: clean(value.Title), URL: value.URL, HeadBranch: clean(value.HeadRefName),
 		BaseBranch: clean(value.BaseRefName), HeadOID: value.HeadRefOid, Author: value.Author.Login,
 		State: domain.PRState(value.State), Draft: value.IsDraft, ReviewDecision: domain.ReviewDecision(value.ReviewDecision),
-		ConversationComments: value.Comments.TotalCount,
-		CreatedAt:            value.CreatedAt, UpdatedAt: value.UpdatedAt, ClosedAt: value.ClosedAt, MergedAt: value.MergedAt,
+		CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt, ClosedAt: value.ClosedAt, MergedAt: value.MergedAt,
 	}
 }
 
+type summaryPullRequestDTO struct {
+	pullRequestFields
+	Comments struct{ TotalCount int }
+}
+
+func (value summaryPullRequestDTO) toDomain(host string) domain.PullRequest {
+	result := value.pullRequestFields.toDomain(host)
+	result.ConversationComments = value.Comments.TotalCount
+	return result
+}
+
 type pullRequestDTO struct {
-	ID             string
-	Number         int
-	Title          string
-	URL            string
-	State          string
-	IsDraft        bool
-	ReviewDecision string
-	UpdatedAt      time.Time
-	CreatedAt      time.Time
-	ClosedAt       *time.Time
-	MergedAt       *time.Time
-	HeadRefName    string
-	BaseRefName    string
-	HeadRefOid     string
-	Author         struct{ Login string }
-	Repository     struct{ NameWithOwner string }
-	Comments       struct {
+	pullRequestFields
+	Body     string
+	Comments struct {
 		TotalCount int
 		PageInfo   struct{ HasPreviousPage bool }
 		Nodes      []struct {
@@ -255,17 +217,15 @@ type statusContext struct {
 }
 
 func (value pullRequestDTO) toDomain(host string) domain.PullRequest {
-	return domain.PullRequest{
-		Key: domain.PRKey{Host: host, NodeID: value.ID}, Repository: value.Repository.NameWithOwner,
-		Number: value.Number, Title: clean(value.Title), URL: value.URL, HeadBranch: clean(value.HeadRefName),
-		BaseBranch: clean(value.BaseRefName), HeadOID: value.HeadRefOid, Author: value.Author.Login,
-		State: domain.PRState(value.State), Draft: value.IsDraft, ReviewDecision: domain.ReviewDecision(value.ReviewDecision),
-		Checks: value.checkSummary(), CheckSnapshots: value.checkSnapshots(),
-		CommentSnapshots: value.commentSnapshots(), ReviewSnapshots: value.reviewSnapshots(),
-		ConversationComments: value.Comments.TotalCount, CommentsComplete: !value.Comments.PageInfo.HasPreviousPage,
-		ReviewsComplete: !value.Reviews.PageInfo.HasPreviousPage,
-		CreatedAt:       value.CreatedAt, UpdatedAt: value.UpdatedAt, ClosedAt: value.ClosedAt, MergedAt: value.MergedAt,
-	}
+	result := value.pullRequestFields.toDomain(host)
+	result.Checks = value.checkSummary()
+	result.CheckSnapshots = value.checkSnapshots()
+	result.CommentSnapshots = value.commentSnapshots()
+	result.ReviewSnapshots = value.reviewSnapshots()
+	result.ConversationComments = value.Comments.TotalCount
+	result.CommentsComplete = !value.Comments.PageInfo.HasPreviousPage
+	result.ReviewsComplete = !value.Reviews.PageInfo.HasPreviousPage
+	return result
 }
 
 func (value pullRequestDTO) commentSnapshots() []domain.CommentSnapshot {
@@ -359,29 +319,24 @@ func classifyStatus(summary *domain.CheckSummary, state string) {
 	}
 }
 
-func clean(value string) string {
+func sanitize(value string, newline rune) string {
 	return strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' {
+		switch {
+		case r == '\n':
+			return newline
+		case r == '\t':
 			return ' '
-		}
-		if r < 0x20 || r == 0x7f {
+		case r < 0x20 || r == 0x7f:
 			return -1
 		}
 		return r
 	}, value)
 }
 
+func clean(value string) string {
+	return sanitize(value, ' ')
+}
+
 func cleanText(value string) string {
-	return strings.TrimSpace(strings.Map(func(r rune) rune {
-		if r == '\n' {
-			return r
-		}
-		if r == '\t' {
-			return ' '
-		}
-		if r < 0x20 || r == 0x7f {
-			return -1
-		}
-		return r
-	}, value))
+	return strings.TrimSpace(sanitize(value, '\n'))
 }

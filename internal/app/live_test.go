@@ -30,7 +30,7 @@ func TestLiveCurrentTabReachesRenderedDashboard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := client.DiscoverTab(ctx, account.Login, domain.TabMine, 7*24*time.Hour, false, true)
+	found, err := client.DiscoverTab(ctx, account.Login, domain.TabMine, 7*24*time.Hour, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestLiveCurrentTabReachesRenderedDashboard(t *testing.T) {
 	for index := range ids {
 		ids[index] = found.Items[index].Key.NodeID
 	}
-	details, err := client.Hydrate(ctx, ids)
+	details, _, err := client.Hydrate(ctx, ids)
 	if err != nil {
 		t.Fatal(err)
 	}

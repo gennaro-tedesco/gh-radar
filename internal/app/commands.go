@@ -33,11 +33,11 @@ func loadOrganizations(client *ghapi.Client) tea.Cmd {
 	}
 }
 
-func refreshTab(client *ghapi.Client, login string, tab domain.Tab, historyWindow time.Duration, allHistory, openOnly bool, generation uint64) tea.Cmd {
+func refreshTab(client *ghapi.Client, login string, tab domain.Tab, historyWindow time.Duration, openOnly bool, generation uint64) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		result, err := client.DiscoverTab(ctx, login, tab, historyWindow, allHistory, openOnly)
+		result, err := client.DiscoverTab(ctx, login, tab, historyWindow, openOnly)
 		return refreshTabResultMsg{generation: generation, tab: tab, result: result, err: err}
 	}
 }
@@ -46,8 +46,8 @@ func hydrate(client *ghapi.Client, nodeIDs []string, generation uint64) tea.Cmd 
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		items, err := client.Hydrate(ctx, nodeIDs)
-		return detailLoadedMsg{generation: generation, items: items, err: err}
+		items, bodies, err := client.Hydrate(ctx, nodeIDs)
+		return detailLoadedMsg{generation: generation, items: items, bodies: bodies, err: err}
 	}
 }
 

@@ -460,10 +460,6 @@ type activityEntry struct {
 }
 
 func (m Model) activityEntries(pr domain.PullRequest) []activityEntry {
-	source := pr
-	if details, ok := m.details[pr.Key]; ok {
-		source = details
-	}
 	unread := make(map[string]domain.ActivityKind)
 	for _, event := range m.store.Activities {
 		if event.PR == pr.Key && !event.Read && event.SubjectID != "" {
@@ -482,14 +478,14 @@ func (m Model) activityEntries(pr domain.PullRequest) []activityEntry {
 		return muted.Render(" · " + shortAge(time.Since(at)) + " ago")
 	}
 	entries := make([]activityEntry, 0)
-	for _, comment := range source.CommentSnapshots {
+	for _, comment := range pr.CommentSnapshots {
 		entries = append(entries, activityEntry{
 			at:     comment.UpdatedAt,
 			header: dot(comment.ID) + actor.Render("@"+comment.Actor) + " commented" + age(comment.UpdatedAt),
 			body:   comment.Body,
 		})
 	}
-	for _, review := range source.ReviewSnapshots {
+	for _, review := range pr.ReviewSnapshots {
 		if review.State != "APPROVED" {
 			continue
 		}
@@ -648,6 +644,9 @@ func (m Model) accountLines() []string {
 	lines := []string{
 		fmt.Sprintf("@%s · %s", m.store.Account.Login, m.store.Account.Host),
 		fmt.Sprintf("%d discovered organizations", len(m.organizations)), "",
+	}
+	if m.orgsRequested && m.organizations == nil {
+		lines[1] = "Loading organizations…"
 	}
 	for _, organization := range m.organizations {
 		source := make([]string, 0, 2)

@@ -14,22 +14,21 @@ import (
 const Version = 1
 
 type Config struct {
-	Version                     int    `json:"version"`
-	RefreshInterval             string `json:"refreshInterval"`
-	HistoryWindow               string `json:"historyWindow"`
-	HighlightMode               string `json:"highlightMode"`
-	IconMode                    string `json:"iconMode"`
-	Theme                       string `json:"theme"`
-	ShowPreview                 bool   `json:"showPreview"`
-	OrganizationRefreshInterval string `json:"organizationRefreshInterval"`
-	GroupByRepository           bool   `json:"groupByRepository"`
+	Version           int    `json:"version"`
+	RefreshInterval   string `json:"refreshInterval"`
+	HistoryWindow     string `json:"historyWindow"`
+	HighlightMode     string `json:"highlightMode"`
+	IconMode          string `json:"iconMode"`
+	Theme             string `json:"theme"`
+	ShowPreview       bool   `json:"showPreview"`
+	GroupByRepository bool   `json:"groupByRepository"`
 }
 
 func Default() Config {
 	return Config{
 		Version: Version, RefreshInterval: "60s", HistoryWindow: "168h",
 		HighlightMode: "cell", IconMode: "nerd", Theme: "charm",
-		ShowPreview: true, OrganizationRefreshInterval: "15m",
+		ShowPreview: true,
 	}
 }
 
@@ -41,14 +40,9 @@ func (c Config) Validate() error {
 	if err != nil || refresh < 15*time.Second {
 		return errors.New("refreshInterval must be a duration of at least 15s")
 	}
-	for name, value := range map[string]string{
-		"historyWindow":               c.HistoryWindow,
-		"organizationRefreshInterval": c.OrganizationRefreshInterval,
-	} {
-		duration, err := time.ParseDuration(value)
-		if err != nil || duration <= 0 {
-			return fmt.Errorf("%s must be a positive duration", name)
-		}
+	history, err := time.ParseDuration(c.HistoryWindow)
+	if err != nil || history <= 0 {
+		return errors.New("historyWindow must be a positive duration")
 	}
 	if c.IconMode != "ascii" && c.IconMode != "nerd" {
 		return errors.New("iconMode must be ascii or nerd")

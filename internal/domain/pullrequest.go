@@ -112,10 +112,6 @@ type PullRequest struct {
 	ClosedBy             string            `json:"closedBy,omitempty"`
 }
 
-func (p PullRequest) Description() string {
-	return fmt.Sprintf("%s / %s #%d %s", p.Repository, p.HeadBranch, p.Number, p.Title)
-}
-
 func (p PullRequest) FilterValue() string {
 	return strings.Join([]string{
 		p.Title,

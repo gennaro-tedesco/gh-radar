@@ -37,9 +37,13 @@ func TestLiveSchema(t *testing.T) {
 	}
 	t.Logf("viewer=%s nodes=%d cost=%d remaining=%d", account.Login, len(page.Search.Nodes), page.RateLimit.Cost, page.RateLimit.Remaining)
 	started := time.Now()
-	discovery, err := client.Discover(ctx, account.Login, 30*24*time.Hour, false, false)
-	if err != nil {
-		t.Fatal(err)
+	var discovery Discovery
+	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
+		found, err := client.DiscoverTab(ctx, account.Login, tab, 30*24*time.Hour, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		discovery.ByTab[tab] = found.Items
 	}
 	if elapsed := time.Since(started); elapsed > 20*time.Second {
 		t.Fatalf("initial discovery took %s, want at most 20s", elapsed)

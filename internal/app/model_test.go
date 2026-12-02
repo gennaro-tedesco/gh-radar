@@ -191,10 +191,8 @@ func TestPreviewSectionsAndScrolling(t *testing.T) {
 		})
 	}
 	pr.CheckSnapshots = append(pr.CheckSnapshots, domain.CheckSnapshot{ID: "bad", Name: "broken-build", Status: "COMPLETED", Conclusion: "FAILURE"})
+	pr.CommentSnapshots = []domain.CommentSnapshot{{ID: "c1", Actor: "reviewer", Body: "Looks good to me", UpdatedAt: time.Now()}}
 	model.store.Entities[key] = pr
-	detail := pr
-	detail.CommentSnapshots = []domain.CommentSnapshot{{ID: "c1", Actor: "reviewer", Body: "Looks good to me", UpdatedAt: time.Now()}}
-	model.details = map[domain.PRKey]domain.PullRequest{key: detail}
 	model.store.SetDescriptions(map[domain.PRKey]string{key: "This PR bumps the version."})
 	model.focus = 1
 
@@ -702,6 +700,68 @@ func TestDashboardHasNoHeaderAndStaysInsideTerminal(t *testing.T) {
 		if width := ansi.StringWidth(line); width > model.width {
 			t.Fatalf("line %d width = %d, terminal width = %d: %q", index+1, width, model.width, line)
 		}
+	}
+}
+
+func TestHydrationSkipsUnchangedGreenPullRequests(t *testing.T) {
+	model := testModel()
+	model.refreshOrder = []domain.Tab{domain.TabMine}
+	keys := model.store.Tabs[domain.TabMine]
+	model.hydrated = make(map[domain.PRKey]hydrationMark)
+	for _, key := range keys {
+		pr := model.store.Entities[key]
+		pr.Checks = domain.CheckSummary{Available: true, Complete: true, Passed: 1}
+		model.store.Entities[key] = pr
+		model.hydrated[key] = hydrationMark{updatedAt: pr.UpdatedAt, headOID: pr.HeadOID}
+	}
+	pending := model.store.Entities[keys[1]]
+	pending.Checks.Pending = 1
+	model.store.Entities[keys[1]] = pending
+	changed := model.store.Entities[keys[2]]
+	changed.UpdatedAt = changed.UpdatedAt.Add(time.Minute)
+	model.store.Entities[keys[2]] = changed
+
+	model.beginHydration()
+	if len(model.hydrationQueue) != 1 || !slices.Equal(model.hydrationQueue[0], []string{keys[1].NodeID, keys[2].NodeID}) {
+		t.Fatalf("hydration queue = %v, want only the pending and the changed PR", model.hydrationQueue)
+	}
+}
+
+func TestHydrationStoresDescriptionsAndSkipsRefetch(t *testing.T) {
+	model := testModel()
+	model.client = &ghapi.Client{}
+	model.generation = 1
+	model.refreshBaseline = true
+	key := model.store.Tabs[domain.TabMine][0]
+	item := model.store.Entities[key]
+	updated, _ := model.Update(detailLoadedMsg{generation: 1, items: []domain.PullRequest{item}, bodies: map[string]string{key.NodeID: "fresh body"}})
+	model = updated.(Model)
+	if model.store.Descriptions[key] != "fresh body" {
+		t.Fatal("hydrated body not stored as description")
+	}
+	if model.needsHydration(model.store.Entities[key]) {
+		t.Fatal("hydrated PR still considered stale")
+	}
+	if model.requestDescriptions([]domain.PRKey{key}) != nil {
+		t.Fatal("loaded description requested again")
+	}
+}
+
+func TestOrganizationsLoadOnlyWhenSettingsOpen(t *testing.T) {
+	model := testModel()
+	model.client = &ghapi.Client{}
+	updated, _ := model.Update(identityLoadedMsg{account: model.store.Account})
+	model = updated.(Model)
+	if model.orgsRequested {
+		t.Fatal("organizations requested at startup")
+	}
+	updated, command := model.Update(key("?"))
+	model = updated.(Model)
+	if !model.orgsRequested || command == nil {
+		t.Fatal("organizations not requested when opening settings")
+	}
+	if model.requestOrganizations() != nil {
+		t.Fatal("organizations requested twice")
 	}
 }
 

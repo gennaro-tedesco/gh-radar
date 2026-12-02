@@ -31,6 +31,7 @@ type refreshTabResultMsg struct {
 type detailLoadedMsg struct {
 	generation uint64
 	items      []domain.PullRequest
+	bodies     map[string]string
 	err        error
 }
 

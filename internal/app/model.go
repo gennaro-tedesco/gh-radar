@@ -3,7 +3,6 @@
 package app
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -36,12 +35,13 @@ type Model struct {
 	noCache             bool
 	store               store.State
 	organizations       []domain.Organization
+	orgsRequested       bool
 	tab                 domain.Tab
 	selected            [domain.TabCount]int
 	filters             [domain.TabCount]string
 	groupByRepository   bool
 	pendingG            bool
-	details             map[domain.PRKey]domain.PullRequest
+	hydrated            map[domain.PRKey]hydrationMark
 	closedByRequested   map[domain.PRKey]bool
 	descriptionRequests map[domain.PRKey]descriptionState
 	previewSection      int
@@ -86,11 +86,7 @@ func (m Model) Init() tea.Cmd {
 
 func (m Model) filtered(tab domain.Tab) []domain.PRKey {
 	keys := make([]domain.PRKey, 0, len(m.store.Tabs[tab]))
-	window, err := time.ParseDuration(m.config.HistoryWindow)
-	if err != nil {
-		window = 7 * 24 * time.Hour
-	}
-	cutoff := time.Now().Add(-window)
+	cutoff := time.Now().Add(-m.historyWindow())
 	for _, key := range m.store.Tabs[tab] {
 		pr := m.store.Entities[key]
 		if !pr.UpdatedAt.Before(cutoff) && (m.showAllStates || pr.State == domain.StateOpen) {
@@ -214,6 +210,14 @@ func (m Model) interval() time.Duration {
 	return value
 }
 
+func (m Model) historyWindow() time.Duration {
+	value, err := time.ParseDuration(m.config.HistoryWindow)
+	if err != nil {
+		return 7 * 24 * time.Hour
+	}
+	return value
+}
+
 func (m *Model) beginRefresh() tea.Cmd {
 	if m.refreshing || m.store.Account.Login == "" {
 		m.refreshQueued = true
@@ -241,36 +245,48 @@ func (m *Model) beginRefresh() tea.Cmd {
 }
 
 func (m Model) refreshCurrentTab() tea.Cmd {
-	history, err := time.ParseDuration(m.config.HistoryWindow)
-	if err != nil {
-		history = 30 * 24 * time.Hour
-	}
 	tab := m.refreshOrder[m.refreshIndex]
-	return refreshTab(m.client, m.store.Account.Login, tab, history, false, !m.showAllStates, m.generation)
+	return refreshTab(m.client, m.store.Account.Login, tab, m.historyWindow(), !m.showAllStates, m.generation)
+}
+
+const maxHydrated = 50
+
+type hydrationMark struct {
+	updatedAt time.Time
+	headOID   string
+}
+
+func (m Model) needsHydration(pr domain.PullRequest) bool {
+	mark, ok := m.hydrated[pr.Key]
+	if !ok || !mark.updatedAt.Equal(pr.UpdatedAt) || mark.headOID != pr.HeadOID {
+		return true
+	}
+	checks := pr.Checks
+	return checks.Available && (!checks.Complete || checks.Pending > 0 || checks.Failed > 0)
 }
 
 func (m *Model) beginHydration() tea.Cmd {
 	seen := make(map[string]bool)
-	ids := make([]string, 0, 50)
+	ids := make([]string, 0, maxHydrated)
 	for _, tab := range m.refreshOrder {
 		for _, key := range m.store.Tabs[tab] {
 			pr := m.store.Entities[key]
-			if pr.State != domain.StateOpen || seen[key.NodeID] {
+			if pr.State != domain.StateOpen || seen[key.NodeID] || !m.needsHydration(pr) {
 				continue
 			}
 			ids = append(ids, key.NodeID)
 			seen[key.NodeID] = true
-			if len(ids) == 50 {
+			if len(ids) == maxHydrated {
 				break
 			}
 		}
-		if len(ids) == 50 {
+		if len(ids) == maxHydrated {
 			break
 		}
 	}
 	m.hydrationQueue = nil
 	for len(ids) > 0 {
-		size := min(10, len(ids))
+		size := min(ghapi.DetailBatchSize, len(ids))
 		m.hydrationQueue = append(m.hydrationQueue, append([]string(nil), ids[:size]...))
 		ids = ids[size:]
 	}
@@ -296,8 +312,12 @@ func (m *Model) reconcile(key domain.PRKey) {
 	}
 }
 
-func (m Model) orgLabel() string {
-	return fmt.Sprintf("%d orgs", len(m.organizations))
+func (m *Model) requestOrganizations() tea.Cmd {
+	if m.client == nil || m.orgsRequested {
+		return nil
+	}
+	m.orgsRequested = true
+	return loadOrganizations(m.client)
 }
 
 type descriptionState int
@@ -328,6 +348,9 @@ func (m *Model) requestDescriptions(keys []domain.PRKey) tea.Cmd {
 		if m.store.Entities[key].State != domain.StateOpen || m.descriptionRequests[key] != 0 {
 			continue
 		}
+		if _, loaded := m.store.Descriptions[key]; loaded {
+			continue
+		}
 		m.descriptionRequests[key] = descriptionPending
 		pending = append(pending, key)
 		if len(pending) == ghapi.DescriptionBatchSize {
@@ -346,9 +369,6 @@ func (m *Model) requestSelectedDescription() tea.Cmd {
 	}
 	pr, ok := m.selectedPR()
 	if !ok {
-		return nil
-	}
-	if _, loaded := m.store.Descriptions[pr.Key]; loaded {
 		return nil
 	}
 	return m.requestDescriptions([]domain.PRKey{pr.Key})
