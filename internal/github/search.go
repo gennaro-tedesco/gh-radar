@@ -18,7 +18,6 @@ const (
 )
 
 type RateLimit struct {
-	Cost      int
 	Remaining int
 	ResetAt   time.Time
 }
@@ -62,7 +61,7 @@ func (c *Client) search(ctx context.Context, search string) ([]domain.PullReques
 			return nil, total, true, rate, err
 		}
 		total = query.Search.IssueCount
-		rate = RateLimit{Cost: query.RateLimit.Cost, Remaining: query.RateLimit.Remaining, ResetAt: query.RateLimit.ResetAt}
+		rate = RateLimit{Remaining: query.RateLimit.Remaining, ResetAt: query.RateLimit.ResetAt}
 		for _, node := range query.Search.Nodes {
 			if node.PullRequest.ID != "" {
 				items = append(items, node.PullRequest.toDomain(c.host))
@@ -318,7 +317,7 @@ func sanitize(value string, newline rune) string {
 			return newline
 		case r == '\t':
 			return ' '
-		case r < 0x20 || r == 0x7f:
+		case r < 0x20 || (r >= 0x7f && r <= 0x9f):
 			return -1
 		}
 		return r

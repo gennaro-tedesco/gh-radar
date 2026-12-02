@@ -243,6 +243,7 @@ func (m *Model) beginRefresh() tea.Cmd {
 			delete(m.descriptionRequests, key)
 		}
 	}
+	m.closedByRequested = nil
 	m.refreshing = true
 	m.generation++
 	m.refreshOrder = []domain.Tab{m.tab}
@@ -278,7 +279,7 @@ func (m Model) needsHydration(pr domain.PullRequest) bool {
 		return true
 	}
 	checks := pr.Checks
-	return checks.Available && (!checks.Complete || checks.Pending > 0 || checks.Failed > 0)
+	return checks.Available && (!checks.Complete || checks.Pending > 0)
 }
 
 func (m *Model) beginHydration() tea.Cmd {

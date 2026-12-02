@@ -5,6 +5,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -724,6 +725,50 @@ func TestHydrationSkipsUnchangedGreenPullRequests(t *testing.T) {
 	model.beginHydration()
 	if len(model.hydrationQueue) != 1 || !slices.Equal(model.hydrationQueue[0], []string{keys[1].NodeID, keys[2].NodeID}) {
 		t.Fatalf("hydration queue = %v, want only the pending and the changed PR", model.hydrationQueue)
+	}
+}
+
+func TestHydrationSkipsUnchangedCompletedFailedPullRequests(t *testing.T) {
+	model := testModel()
+	model.refreshOrder = []domain.Tab{domain.TabMine}
+	model.hydrated = make(map[domain.PRKey]hydrationMark)
+	for _, key := range model.store.Tabs[domain.TabMine] {
+		pr := model.store.Entities[key]
+		pr.Checks = domain.CheckSummary{Available: true, Complete: true, Failed: 1}
+		model.store.Entities[key] = pr
+		model.hydrated[key] = hydrationMark{updatedAt: pr.UpdatedAt, headOID: pr.HeadOID}
+	}
+	model.beginHydration()
+	if len(model.hydrationQueue) != 0 {
+		t.Fatalf("hydration queue = %v, want none for unchanged completed failures", model.hydrationQueue)
+	}
+}
+
+func TestCacheLoadSurfacesOnlyNonIgnorableErrors(t *testing.T) {
+	model := testModel()
+	updated, _ := model.Update(cacheLoadedMsg{err: os.ErrNotExist})
+	if updated.(Model).lastError != nil {
+		t.Fatal("missing cache reported as error")
+	}
+	updated, _ = model.Update(cacheLoadedMsg{err: errors.New("cache account mismatch")})
+	if updated.(Model).lastError != nil {
+		t.Fatal("account mismatch reported as error")
+	}
+	corrupt := errors.New("invalid character")
+	updated, _ = model.Update(cacheLoadedMsg{err: corrupt})
+	if updated.(Model).lastError != corrupt {
+		t.Fatal("corrupt cache error not surfaced")
+	}
+}
+
+func TestFailedClosedByLookupRetriesAfterRefresh(t *testing.T) {
+	model := testModel()
+	model.client = &ghapi.Client{}
+	key := model.filtered(model.tab)[0]
+	model.closedByRequested = map[domain.PRKey]bool{key: true}
+	model.beginRefresh()
+	if model.closedByRequested[key] {
+		t.Fatal("closed-by lookup still marked requested after refresh")
 	}
 }
 

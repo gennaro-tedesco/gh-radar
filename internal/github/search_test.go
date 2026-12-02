@@ -45,3 +45,16 @@ func TestCleanRemovesTerminalControls(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestCleanRemovesC1Controls(t *testing.T) {
+	for input, want := range map[string]string{
+		"a\u009b31mb":     "a31mb",
+		"a\u009d0;titleb": "a0;titleb",
+		"a\u0080b\u009fc": "abc",
+		"café":            "café",
+	} {
+		if got := clean(input); got != want {
+			t.Fatalf("clean(%q) = %q, want %q", input, got, want)
+		}
+	}
+}

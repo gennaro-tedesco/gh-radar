@@ -113,6 +113,9 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(commands...)
 	case cacheLoadedMsg:
+		if msg.err != nil && !ignorableCacheError(msg.err) {
+			m.lastError = msg.err
+		}
 		if msg.err == nil && !m.store.Baseline {
 			m.store = msg.state
 			m.status = "Loaded cache · refreshing…"
