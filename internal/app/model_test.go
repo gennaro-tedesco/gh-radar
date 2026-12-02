@@ -838,6 +838,37 @@ func TestMarkdownCacheKeepsOnlyCurrentWidth(t *testing.T) {
 	}
 }
 
+func TestDismissHidesSelectedPullRequest(t *testing.T) {
+	m := testModel()
+	m.selected[domain.TabMine] = 0
+	first := m.filtered(domain.TabMine)[0]
+	next, _ := m.updateNormal(key("d"))
+	m = next.(Model)
+	keys := m.filtered(domain.TabMine)
+	if len(keys) != 2 {
+		t.Fatalf("expected 2 visible PRs, got %d", len(keys))
+	}
+	for _, candidate := range keys {
+		if candidate == first {
+			t.Fatal("dismissed PR is still listed")
+		}
+	}
+	if _, ok := m.selectedPR(); !ok {
+		t.Fatal("selection is invalid after dismissal")
+	}
+	if !strings.Contains(m.footerView(), "Dismissed acme/api#42") {
+		t.Fatalf("snackbar missing from footer: %q", m.footerView())
+	}
+	stale, _ := m.update(snackbarExpiredMsg{generation: m.snackbarGeneration - 1})
+	if stale.(Model).snackbar == "" {
+		t.Fatal("stale expiry cleared the snackbar")
+	}
+	expired, _ := m.update(snackbarExpiredMsg{generation: m.snackbarGeneration})
+	if expired.(Model).snackbar != "" || !strings.Contains(expired.(Model).footerView(), "settings") {
+		t.Fatal("snackbar did not expire back to the legend")
+	}
+}
+
 func testModel() Model {
 	account := domain.Account{Host: "github.com", Login: "me"}
 	state := store.New(account)

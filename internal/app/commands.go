@@ -87,6 +87,12 @@ func openURL(url string) tea.Cmd {
 	}
 }
 
+func expireSnackbar(generation uint64) tea.Cmd {
+	return tea.Tick(3*time.Second, func(time.Time) tea.Msg {
+		return snackbarExpiredMsg{generation: generation}
+	})
+}
+
 func schedule(interval time.Duration, generation uint64) tea.Cmd {
 	return tea.Tick(interval, func(at time.Time) tea.Msg {
 		return tickMsg{generation: generation, at: at}

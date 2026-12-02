@@ -69,6 +69,8 @@ type Model struct {
 	markdown            *markdownCache
 	timerGeneration     uint64
 	status              string
+	snackbar            string
+	snackbarGeneration  uint64
 	lastError           error
 	spinner             spinner.Model
 	spinning            bool
@@ -104,7 +106,7 @@ func (m Model) filtered(tab domain.Tab) []domain.PRKey {
 	cutoff := time.Now().Add(-m.historyWindow())
 	for _, key := range m.store.Tabs[tab] {
 		pr := m.store.Entities[key]
-		if !pr.UpdatedAt.Before(cutoff) && (m.showAllStates || pr.State == domain.StateOpen) {
+		if !m.store.Dismissed[key] && !pr.UpdatedAt.Before(cutoff) && (m.showAllStates || pr.State == domain.StateOpen) {
 			keys = append(keys, key)
 		}
 	}

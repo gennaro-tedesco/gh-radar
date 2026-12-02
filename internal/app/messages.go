@@ -55,6 +55,8 @@ type configSavedMsg struct {
 
 type browserOpenedMsg struct{ err error }
 
+type snackbarExpiredMsg struct{ generation uint64 }
+
 type tickMsg struct {
 	generation uint64
 	at         time.Time

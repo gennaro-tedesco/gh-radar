@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"maps"
+	"regexp"
 	"time"
 
 	"github.com/gennaro-tedesco/gh-glance/internal/domain"
@@ -22,6 +23,7 @@ type State struct {
 	Partial      [domain.TabCount]bool               `json:"partial"`
 	Total        [domain.TabCount]int                `json:"total"`
 	Descriptions map[domain.PRKey]string             `json:"descriptions,omitempty"`
+	Dismissed    map[domain.PRKey]bool               `json:"dismissed,omitempty"`
 }
 
 func New(account domain.Account) State {
@@ -81,6 +83,28 @@ func (s *State) Prune() {
 		if !listed[key] {
 			delete(s.Descriptions, key)
 		}
+	}
+	for key := range s.Dismissed {
+		if !listed[key] {
+			delete(s.Dismissed, key)
+		}
+	}
+}
+
+func (s *State) Dismiss(key domain.PRKey) {
+	if s.Dismissed == nil {
+		s.Dismissed = make(map[domain.PRKey]bool)
+	}
+	s.Dismissed[key] = true
+}
+
+func (s *State) restoreOnMention(key domain.PRKey, body string) {
+	if !s.Dismissed[key] || s.Account.Login == "" {
+		return
+	}
+	pattern := `(?i)(^|[^\w-])@` + regexp.QuoteMeta(s.Account.Login) + `($|[^\w-])`
+	if regexp.MustCompile(pattern).MatchString(body) {
+		delete(s.Dismissed, key)
 	}
 }
 
@@ -191,6 +215,9 @@ func (s *State) diffComments(old, current domain.PullRequest, now time.Time) boo
 	changed := false
 	for _, snapshot := range current.CommentSnapshots {
 		before, exists := previous[snapshot.ID]
+		if !exists || snapshot.UpdatedAt.After(before.UpdatedAt) {
+			s.restoreOnMention(current.Key, snapshot.Body)
+		}
 		if !exists {
 			summary := "New comment"
 			if snapshot.Actor != "" {
@@ -217,6 +244,7 @@ func (s *State) diffReviews(old, current domain.PullRequest, now time.Time) bool
 	for _, snapshot := range current.ReviewSnapshots {
 		before, exists := previous[snapshot.ID]
 		if !exists || before.State != snapshot.State {
+			s.restoreOnMention(current.Key, snapshot.Body)
 			summary := fmt.Sprintf("Review %s by @%s", snapshot.State, snapshot.Actor)
 			occurred := snapshot.SubmittedAt
 			s.emit(current, domain.ActivityReview, snapshot.ID, snapshot.Actor, summary, snapshot.URL, &occurred, now)

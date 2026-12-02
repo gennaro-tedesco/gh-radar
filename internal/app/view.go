@@ -558,6 +558,9 @@ func (m Model) unreadEvents(key domain.PRKey) []domain.Activity {
 }
 
 func (m Model) footerView() string {
+	if m.snackbar != "" {
+		return ansi.Truncate(lipgloss.NewStyle().Foreground(themeColor(m.palette().Success)).Render(m.snackbar), m.width, "")
+	}
 	legend := "? settings · help"
 	return ansi.Truncate(lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(legend), m.width, "")
 }
@@ -609,6 +612,7 @@ func (m Model) keysView() string {
 			{"Enter", "open PR in browser"},
 			{"a", "mark selected PR as read"},
 			{"A", "mark everything as read"},
+			{"d", "dismiss PR until you are mentioned"},
 			{"r", "refresh now"},
 		}},
 		{"View", [][2]string{

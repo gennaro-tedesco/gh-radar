@@ -210,6 +210,11 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			return m, hydrate(m.client, m.hydrationQueue[m.hydrationIndex], m.generation)
 		}
 		return m, nil
+	case snackbarExpiredMsg:
+		if msg.generation == m.snackbarGeneration {
+			m.snackbar = ""
+		}
+		return m, nil
 	case tickMsg:
 		if msg.generation != m.timerGeneration {
 			return m, nil
@@ -442,6 +447,15 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.store.TogglePR(pr.Key)
 		}
 		return m, m.persist()
+	case "d":
+		pr, ok := m.selectedPR()
+		if !ok {
+			return m, nil
+		}
+		m.store.Dismiss(pr.Key)
+		m.snackbarGeneration++
+		m.snackbar = fmt.Sprintf("Dismissed %s#%d", pr.Repository, pr.Number)
+		return m, tea.Batch(m.persist(), expireSnackbar(m.snackbarGeneration))
 	case "A":
 		m.mode = modeConfirmAll
 	case "enter":

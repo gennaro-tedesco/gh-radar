@@ -191,6 +191,56 @@ func TestPruneDropsPullRequestsListedInNoTab(t *testing.T) {
 	}
 }
 
+func TestDismissedPRReturnsOnlyWhenExplicitlyMentioned(t *testing.T) {
+	now := time.Now()
+	pr := samplePR(now)
+	state := New(domain.Account{Host: "github.com", Login: "me"})
+	applyAll(&state, discovery(pr), now)
+	state.Dismiss(pr.Key)
+
+	pr.CommentSnapshots = []domain.CommentSnapshot{{ID: "c1", Actor: "bob", UpdatedAt: now, Body: "thanks @me-too and @mentor"}}
+	pr.CommentsComplete = true
+	state.MergeDetails([]domain.PullRequest{pr}, now.Add(time.Minute))
+	if !state.Dismissed[pr.Key] {
+		t.Fatal("comment without an exact mention restored the PR")
+	}
+
+	pr.CommentSnapshots = append(pr.CommentSnapshots, domain.CommentSnapshot{ID: "c2", Actor: "bob", UpdatedAt: now, Body: "ping @Me please"})
+	state.MergeDetails([]domain.PullRequest{pr}, now.Add(2*time.Minute))
+	if state.Dismissed[pr.Key] {
+		t.Fatal("comment mentioning the account did not restore the PR")
+	}
+}
+
+func TestDismissedPRReturnsWhenReviewMentionsAccount(t *testing.T) {
+	now := time.Now()
+	pr := samplePR(now)
+	pr.ReviewsComplete = true
+	state := New(domain.Account{Host: "github.com", Login: "me"})
+	applyAll(&state, discovery(pr), now)
+	state.Dismiss(pr.Key)
+
+	pr.ReviewSnapshots = []domain.ReviewSnapshot{{ID: "r1", Actor: "bob", State: "COMMENTED", SubmittedAt: now, Body: "@me can you look?"}}
+	pr.ReviewsComplete = true
+	state.MergeDetails([]domain.PullRequest{pr}, now.Add(time.Minute))
+	if state.Dismissed[pr.Key] {
+		t.Fatal("review mentioning the account did not restore the PR")
+	}
+}
+
+func TestPruneDropsDismissalsForUnlistedPullRequests(t *testing.T) {
+	now := time.Now()
+	pr := samplePR(now)
+	state := New(domain.Account{Host: "github.com", Login: "me"})
+	applyAll(&state, discovery(pr), now)
+	state.Dismiss(pr.Key)
+	state.Dismiss(domain.PRKey{Host: "github.com", NodeID: "gone"})
+	state.Prune()
+	if !state.Dismissed[pr.Key] || len(state.Dismissed) != 1 {
+		t.Fatalf("unexpected dismissed set: %#v", state.Dismissed)
+	}
+}
+
 func applyAll(state *State, items tabItems, now time.Time) {
 	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
 		state.Apply(tab, items[tab], len(items[tab]), false, now)
