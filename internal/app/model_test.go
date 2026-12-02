@@ -161,6 +161,7 @@ func TestFocusTraversalUsesVisiblePanesOnly(t *testing.T) {
 
 func TestArrowsSwitchPRTabsAndTabMovesFocus(t *testing.T) {
 	model := testModel()
+	model.store.Apply(domain.TabReview, []domain.PullRequest{model.store.Entities[model.store.Tabs[domain.TabMine][0]]}, 1, false, time.Now())
 	updated, _ := model.updateNormal(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
 	got := updated.(Model)
 	if got.tab != domain.TabMine || got.focus != 1 {
@@ -179,6 +180,32 @@ func TestArrowsSwitchPRTabsAndTabMovesFocus(t *testing.T) {
 	updated, _ = got.updateNormal(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
 	if updated.(Model).tab != domain.TabReview {
 		t.Fatalf("tab = %v, want review requested", updated.(Model).tab)
+	}
+}
+
+func TestEmptyTabsAreSkipped(t *testing.T) {
+	model := testModel()
+	updated, _ := model.updateNormal(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
+	if got := updated.(Model).tab; got != domain.TabMine {
+		t.Fatalf("right with empty tabs moved to %v", got)
+	}
+	updated, _ = model.updateNormal(key("2"))
+	if got := updated.(Model).tab; got != domain.TabMine {
+		t.Fatalf("number key selected empty tab %v", got)
+	}
+	model.store.Apply(domain.TabMentions, []domain.PullRequest{model.store.Entities[model.store.Tabs[domain.TabMine][0]]}, 1, false, time.Now())
+	updated, _ = model.updateNormal(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
+	if got := updated.(Model).tab; got != domain.TabMentions {
+		t.Fatalf("right did not skip empty review tab, got %v", got)
+	}
+	updated, _ = updated.(Model).updateNormal(tea.KeyPressMsg(tea.Key{Code: tea.KeyLeft}))
+	if got := updated.(Model).tab; got != domain.TabMine {
+		t.Fatalf("left did not skip empty review tab, got %v", got)
+	}
+	model.filters[domain.TabMentions] = "no-match"
+	updated, _ = model.updateNormal(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
+	if got := updated.(Model).tab; got != domain.TabMentions {
+		t.Fatalf("search filter disabled tab, got %v", got)
 	}
 }
 
@@ -318,6 +345,7 @@ func TestRefreshRendersCurrentTabBeforeRemainingTabs(t *testing.T) {
 
 func TestMouseSelectsRowsAndTabs(t *testing.T) {
 	model := testModel()
+	model.store.Apply(domain.TabReview, []domain.PullRequest{model.store.Entities[model.store.Tabs[domain.TabMine][0]]}, 1, false, time.Now())
 	if model.View().MouseMode != tea.MouseModeCellMotion {
 		t.Fatal("mouse mode not enabled")
 	}

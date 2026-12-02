@@ -81,24 +81,31 @@ func (m Model) focusLineView(leftWidth, previewWidth, gutterWidth int) string {
 }
 
 func (m Model) tabsView() string {
+	muted := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted))
+	accent := lipgloss.NewStyle().Foreground(themeColor(m.palette().Accent))
 	parts := make([]string, 0, domain.TabCount)
+	underline := ""
 	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
-		label := m.tabTitle(tab)
 		style := lipgloss.NewStyle().
 			Padding(0, 1).
-			Foreground(lipgloss.Color("#A7B7BC")).
-			Background(lipgloss.Color("#111820"))
+			Foreground(lipgloss.Color("#A7B7BC"))
+		rule, char := muted, "─"
 		if tab == m.tab {
 			style = style.
 				Bold(true).
-				Foreground(lipgloss.Color("#BFD7FF")).
-				Background(lipgloss.Color("#30364A"))
+				Foreground(lipgloss.Color("#BFD7FF"))
+			rule, char = accent, "━"
+		} else if !m.tabHasEntries(tab) {
+			style = style.Foreground(themeColor(m.palette().Muted))
 		}
-		parts = append(parts, style.Render(label))
+		label := style.Render(m.tabTitle(tab))
+		parts = append(parts, label)
+		underline += rule.Render(strings.Repeat(char, lipgloss.Width(label))) + muted.Render("─")
 	}
 	tabs := strings.Join(parts, " ")
+	underline += muted.Render(strings.Repeat("─", max(0, m.width-lipgloss.Width(tabs)-1)))
 	bar := ansi.Truncate(tabs, max(1, m.width), "")
-	rule := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(strings.Repeat("─", max(1, m.width)))
+	rule := ansi.Truncate(underline, max(1, m.width), "")
 	return bar + "\n" + rule + "\n"
 }
 

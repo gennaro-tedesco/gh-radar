@@ -519,19 +519,21 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c", "q":
 		return m, tea.Quit
 	case "1", "2", "3":
-		m.tab = domain.Tab(int(key.String()[0] - '1'))
-		m.focus = 0
+		if tab := domain.Tab(int(key.String()[0] - '1')); m.tabHasEntries(tab) {
+			m.tab = tab
+			m.focus = 0
+		}
 	case "left", "h":
 		if m.focus == 1 {
 			m.selectPreviewSection(m.previewSection - 1)
-		} else if m.tab > 0 {
-			m.tab--
+		} else {
+			m.stepTab(-1)
 		}
 	case "right", "l":
 		if m.focus == 1 {
 			m.selectPreviewSection(m.previewSection + 1)
-		} else if m.tab < domain.TabCount-1 {
-			m.tab++
+		} else {
+			m.stepTab(1)
 		}
 	case "up", "k":
 		m.move(-1)
@@ -635,10 +637,21 @@ func (m *Model) selectTabAt(x int) {
 	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
 		width := lipgloss.Width(m.tabTitle(tab)) + 2
 		if x >= position && x < position+width {
-			m.tab, m.focus = tab, 0
+			if m.tabHasEntries(tab) {
+				m.tab, m.focus = tab, 0
+			}
 			return
 		}
 		position += width + 1
+	}
+}
+
+func (m *Model) stepTab(direction int) {
+	for tab := m.tab + domain.Tab(direction); tab >= 0 && tab < domain.TabCount; tab += domain.Tab(direction) {
+		if m.tabHasEntries(tab) {
+			m.tab = tab
+			return
+		}
 	}
 }
 

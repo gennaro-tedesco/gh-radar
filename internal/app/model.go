@@ -105,6 +105,12 @@ func (m Model) withVisibleKeys() Model {
 	return m
 }
 
+func (m Model) tabHasEntries(tab domain.Tab) bool {
+	m.visible = nil
+	m.filters[tab] = ""
+	return len(m.filtered(tab)) > 0
+}
+
 func (m Model) filtered(tab domain.Tab) []domain.PRKey {
 	if m.visible != nil {
 		return m.visible[tab]
