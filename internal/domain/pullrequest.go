@@ -98,6 +98,9 @@ type PullRequest struct {
 	State                PRState           `json:"state"`
 	Draft                bool              `json:"draft"`
 	ReviewDecision       ReviewDecision    `json:"reviewDecision"`
+	Additions            int               `json:"additions"`
+	Deletions            int               `json:"deletions"`
+	ChangedFiles         int               `json:"changedFiles"`
 	Checks               CheckSummary      `json:"checks"`
 	CheckSnapshots       []CheckSnapshot   `json:"checkSnapshots,omitempty"`
 	CommentSnapshots     []CommentSnapshot `json:"commentSnapshots,omitempty"`

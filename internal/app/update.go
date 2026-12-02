@@ -574,6 +574,14 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.snackbarGeneration++
 		m.snackbar = fmt.Sprintf("Dismissed %s#%d", pr.Repository, pr.Number)
 		return m, tea.Batch(m.persist(), expireSnackbar(m.snackbarGeneration))
+	case "y":
+		pr, ok := m.selectedPR()
+		if !ok {
+			return m, nil
+		}
+		m.snackbarGeneration++
+		m.snackbar = "Copied " + pr.URL
+		return m, tea.Batch(tea.SetClipboard(pr.URL), expireSnackbar(m.snackbarGeneration))
 	case "z":
 		m.mode = modeRepos
 		return m, m.requestRepositories()

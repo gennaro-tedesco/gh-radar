@@ -869,6 +869,33 @@ func TestDismissHidesSelectedPullRequest(t *testing.T) {
 	}
 }
 
+func TestYankCopiesSelectedPullRequestURL(t *testing.T) {
+	m := testModel()
+	pr, _ := m.selectedPR()
+	next, command := m.updateNormal(key("y"))
+	m = next.(Model)
+	if command == nil {
+		t.Fatal("yank returned no command")
+	}
+	if !strings.Contains(m.footerView(), "Copied "+pr.URL) {
+		t.Fatalf("snackbar missing from footer: %q", m.footerView())
+	}
+}
+
+func TestPreviewHeaderShowsDiffSize(t *testing.T) {
+	m := testModel()
+	pr, _ := m.selectedPR()
+	pr.Additions, pr.Deletions, pr.ChangedFiles = 120, 34, 5
+	header := ansi.Strip(m.previewHeader(pr, 80))
+	if !strings.Contains(header, "Changes  +120 -34 · 5 files") {
+		t.Fatalf("diff size missing from header: %q", header)
+	}
+	pr.ChangedFiles = 1
+	if !strings.Contains(ansi.Strip(m.previewHeader(pr, 80)), "· 1 file") {
+		t.Fatal("single file is not singular")
+	}
+}
+
 func testModel() Model {
 	account := domain.Account{Host: "github.com", Login: "me"}
 	state := store.New(account)

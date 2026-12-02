@@ -7,6 +7,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -16,8 +18,6 @@ import (
 	"github.com/gennaro-tedesco/gh-radar/internal/store"
 )
 
-const version = "0.1.0-dev"
-
 func main() {
 	hostname := flag.String("hostname", defaultHost(), "GitHub hostname")
 	noCache := flag.Bool("no-cache", false, "disable local cache reads and writes")
@@ -26,7 +26,7 @@ func main() {
 	flag.Parse()
 
 	if *showVersion {
-		fmt.Println(version)
+		fmt.Println(version())
 		return
 	}
 
@@ -50,6 +50,24 @@ func main() {
 	if _, err := program.Run(); err != nil {
 		exit(err)
 	}
+}
+
+func version() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "unknown"
+	}
+	revision := ""
+	for _, setting := range info.Settings {
+		if setting.Key == "vcs.revision" {
+			revision = setting.Value
+		}
+	}
+	tag := strings.TrimSuffix(info.Main.Version, "+dirty")
+	if len(revision) >= 12 && (tag == "(devel)" || strings.HasSuffix(tag, revision[:12])) {
+		return revision[:7]
+	}
+	return tag
 }
 
 func clearAccountCache(client *ghapi.Client) {

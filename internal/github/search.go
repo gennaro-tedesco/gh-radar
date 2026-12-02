@@ -113,6 +113,9 @@ type pullRequestFields struct {
 	State          string
 	IsDraft        bool
 	ReviewDecision string
+	Additions      int
+	Deletions      int
+	ChangedFiles   int
 	UpdatedAt      time.Time
 	CreatedAt      time.Time
 	ClosedAt       *time.Time
@@ -130,6 +133,7 @@ func (value pullRequestFields) toDomain(host string) domain.PullRequest {
 		Number: value.Number, Title: clean(value.Title), URL: value.URL, HeadBranch: clean(value.HeadRefName),
 		BaseBranch: clean(value.BaseRefName), HeadOID: value.HeadRefOid, Author: value.Author.Login,
 		State: domain.PRState(value.State), Draft: value.IsDraft, ReviewDecision: domain.ReviewDecision(value.ReviewDecision),
+		Additions: value.Additions, Deletions: value.Deletions, ChangedFiles: value.ChangedFiles,
 		CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt, ClosedAt: value.ClosedAt, MergedAt: value.MergedAt,
 	}
 }

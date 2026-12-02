@@ -441,6 +441,7 @@ func (m Model) previewHeader(pr domain.PullRequest, width int) string {
 		{"Status", badge},
 		{"Author", author},
 		{"Branch", branch},
+		{"Changes", m.changesSummary(pr)},
 		{"Updated", shortAge(time.Since(pr.UpdatedAt)) + " ago"},
 		{"CI", m.checksSummary(pr.Checks)},
 	}
@@ -449,6 +450,16 @@ func (m Model) previewHeader(pr domain.PullRequest, width int) string {
 		lines = append(lines, ansi.Truncate(muted.Render(fitLine(row[0], 9))+row[1], width, "…"))
 	}
 	return strings.Join(lines, "\n")
+}
+
+func (m Model) changesSummary(pr domain.PullRequest) string {
+	files := "files"
+	if pr.ChangedFiles == 1 {
+		files = "file"
+	}
+	return lipgloss.NewStyle().Foreground(themeColor(m.palette().Success)).Render(fmt.Sprintf("+%d", pr.Additions)) + " " +
+		lipgloss.NewStyle().Foreground(themeColor(m.palette().Error)).Render(fmt.Sprintf("-%d", pr.Deletions)) +
+		lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(fmt.Sprintf(" · %d %s", pr.ChangedFiles, files))
 }
 
 func (m Model) checksSummary(value domain.CheckSummary) string {
@@ -724,6 +735,7 @@ func (m Model) keysView() string {
 		}},
 		{"Actions", [][2]string{
 			{"Enter", "open PR in browser"},
+			{"y", "copy PR URL to clipboard"},
 			{"a", "mark selected PR as read"},
 			{"A", "mark everything as read"},
 			{"d", "dismiss PR until you are mentioned"},

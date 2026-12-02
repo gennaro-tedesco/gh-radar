@@ -17,7 +17,6 @@ type Config struct {
 	Version           int    `json:"version"`
 	RefreshInterval   string `json:"refreshInterval"`
 	HistoryWindow     string `json:"historyWindow"`
-	HighlightMode     string `json:"highlightMode"`
 	IconMode          string `json:"iconMode"`
 	Theme             string `json:"theme"`
 	ShowPreview       bool   `json:"showPreview"`
@@ -27,7 +26,7 @@ type Config struct {
 func Default() Config {
 	return Config{
 		Version: Version, RefreshInterval: "60s", HistoryWindow: "168h",
-		HighlightMode: "cell", IconMode: "nerd", Theme: "charm",
+		IconMode: "nerd", Theme: "charm",
 		ShowPreview: true,
 	}
 }
@@ -49,9 +48,6 @@ func (c Config) Validate() error {
 	}
 	if !ValidTheme(c.Theme) {
 		return fmt.Errorf("unknown theme %q", c.Theme)
-	}
-	if c.HighlightMode != "cell" {
-		return errors.New("highlightMode must be cell")
 	}
 	return nil
 }
