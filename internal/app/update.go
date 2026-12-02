@@ -216,6 +216,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.config = msg.value
 		m.previewVisible = msg.value.ShowPreview
+		m.groupByRepository = msg.value.GroupByRepository
 		m.timerGeneration++
 		m.status = "Settings saved"
 		return m, tea.Batch(schedule(m.interval(), m.timerGeneration), m.beginRefresh())
@@ -286,14 +287,14 @@ func (m Model) updateSettings(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.pendingG = true
 		}
 	case "G":
-		m.settings.Cursor = 4
+		m.settings.Cursor = 5
 	case "esc":
 		m.mode, m.settings = modeNormal, nil
 		return m, nil
 	case "up", "k":
 		m.settings.Cursor = max(0, m.settings.Cursor-1)
 	case "down", "j":
-		m.settings.Cursor = min(4, m.settings.Cursor+1)
+		m.settings.Cursor = min(5, m.settings.Cursor+1)
 	case "left", "h", "right", "l", "space":
 		switch m.settings.Cursor {
 		case 0:
@@ -310,6 +311,8 @@ func (m Model) updateSettings(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.settings.ShowPreview = !m.settings.ShowPreview
 		case 4:
 			m.settings.Theme = nextTheme(m.settings.Theme, key.String() == "left" || key.String() == "h")
+		case 5:
+			m.settings.Grouped = !m.settings.Grouped
 		}
 	case "enter", "s":
 		value := m.settings.Config(m.config)
@@ -430,6 +433,8 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeSearch
 	case "r":
 		return m, m.beginRefresh()
+	case "b":
+		m.groupByRepository = !m.groupByRepository
 	case "p":
 		m.previewVisible = !m.previewVisible
 		if !m.previewVisible && m.focus == 1 {
@@ -510,7 +515,7 @@ func (m Model) updateSettingsMouse(message tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 	case tea.MouseClickMsg:
 		row := mouse.Y - 2
-		if mouse.Button != tea.MouseLeft || row < 0 || row > 4 {
+		if mouse.Button != tea.MouseLeft || row < 0 || row > 5 {
 			return m, nil
 		}
 		if row == m.settings.Cursor {
@@ -534,15 +539,28 @@ func (m *Model) selectRowAt(x, y int) {
 	}
 	filterHeight := lipgloss.Height(m.filterView(leftWidth))
 	listTop := bodyTop + filterHeight + 2
-	keys := m.filtered(m.tab)
-	if y < listTop || len(keys) == 0 {
+	rows := m.listRows(m.tab)
+	if y < listTop || len(rows) == 0 {
 		return
 	}
-	visible := max(1, (bodyHeight-filterHeight-2)/prRowHeight)
-	start := windowStart(min(m.selected[m.tab], len(keys)-1), visible)
-	row := (y - listTop) / prRowHeight
-	if row < visible && start+row < len(keys) {
-		m.selected[m.tab], m.focus = start+row, 0
+	height := max(1, bodyHeight-filterHeight-2)
+	visibleRows := listWindow(rows, m.selectedListRow(rows), height)
+	line := y - listTop
+	for _, index := range visibleRows {
+		rowHeight := listRowHeight(rows[index])
+		if line < rowHeight {
+			if rows[index].header {
+				return
+			}
+			for selected, key := range m.filtered(m.tab) {
+				if key == rows[index].key {
+					m.selected[m.tab], m.focus = selected, 0
+					return
+				}
+			}
+			return
+		}
+		line -= rowHeight
 	}
 }
 
@@ -588,10 +606,16 @@ func (m *Model) jump(bottom bool) {
 		m.scrollPreview(delta)
 		return
 	}
-	m.selected[m.tab] = 0
-	if bottom {
-		m.selected[m.tab] = max(0, len(m.filtered(m.tab))-1)
+	keys := m.orderedKeys(m.tab)
+	if len(keys) == 0 {
+		m.selected[m.tab] = 0
+		return
 	}
+	target := keys[0]
+	if bottom {
+		target = keys[len(keys)-1]
+	}
+	m.selectKey(target)
 }
 
 func (m *Model) move(delta int) {
@@ -599,8 +623,23 @@ func (m *Model) move(delta int) {
 		m.scrollPreview(delta)
 		return
 	}
-	keys := m.filtered(m.tab)
-	m.selected[m.tab] = min(max(0, m.selected[m.tab]+delta), max(0, len(keys)-1))
+	keys := m.orderedKeys(m.tab)
+	if len(keys) == 0 {
+		m.selected[m.tab] = 0
+		return
+	}
+	selected, ok := m.selectedPR()
+	index := 0
+	if ok {
+		for candidate, key := range keys {
+			if key == selected.Key {
+				index = candidate
+				break
+			}
+		}
+	}
+	index = min(max(0, index+delta), len(keys)-1)
+	m.selectKey(keys[index])
 }
 
 func (m *Model) cycleFocus(delta int) {

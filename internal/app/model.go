@@ -39,6 +39,7 @@ type Model struct {
 	tab                 domain.Tab
 	selected            [domain.TabCount]int
 	filters             [domain.TabCount]string
+	groupByRepository   bool
 	pendingG            bool
 	details             map[domain.PRKey]domain.PullRequest
 	closedByRequested   map[domain.PRKey]bool
@@ -73,8 +74,8 @@ type Model struct {
 func New(client *ghapi.Client, value config.Config, configPath string, noCache bool) Model {
 	return Model{
 		client: client, config: value, configPath: configPath, noCache: noCache,
-		previewVisible: value.ShowPreview,
-		width:          100, height: 30, status: "Loading identity…",
+		previewVisible: value.ShowPreview, groupByRepository: value.GroupByRepository,
+		width: 100, height: 30, status: "Loading identity…",
 		spinner: spinner.New(spinner.WithSpinner(spinner.Dot), spinner.WithStyle(lipgloss.NewStyle().Foreground(themeColor(palettes[value.Theme].Accent)))),
 	}
 }
@@ -123,6 +124,76 @@ func (m Model) filtered(tab domain.Tab) []domain.PRKey {
 		result = append(result, key)
 	}
 	return result
+}
+
+type listRow struct {
+	key        domain.PRKey
+	repository string
+	header     bool
+	grouped    bool
+	last       bool
+}
+
+func (m Model) listRows(tab domain.Tab) []listRow {
+	keys := m.filtered(tab)
+	if !m.groupByRepository {
+		rows := make([]listRow, 0, len(keys))
+		for _, key := range keys {
+			rows = append(rows, listRow{key: key})
+		}
+		return rows
+	}
+	repositories := make([]string, 0)
+	grouped := make(map[string][]domain.PRKey)
+	for _, key := range keys {
+		repository := m.store.Entities[key].Repository
+		if _, exists := grouped[repository]; !exists {
+			repositories = append(repositories, repository)
+		}
+		grouped[repository] = append(grouped[repository], key)
+	}
+	rows := make([]listRow, 0, len(keys)+len(repositories))
+	for _, repository := range repositories {
+		rows = append(rows, listRow{repository: repository, header: true})
+		for index, key := range grouped[repository] {
+			rows = append(rows, listRow{key: key, grouped: true, last: index == len(grouped[repository])-1})
+		}
+	}
+	return rows
+}
+
+func (m Model) selectedListRow(rows []listRow) int {
+	keys := m.filtered(m.tab)
+	if len(keys) == 0 {
+		return 0
+	}
+	selected := keys[min(max(0, m.selected[m.tab]), len(keys)-1)]
+	for index, row := range rows {
+		if !row.header && row.key == selected {
+			return index
+		}
+	}
+	return 0
+}
+
+func (m Model) orderedKeys(tab domain.Tab) []domain.PRKey {
+	rows := m.listRows(tab)
+	keys := make([]domain.PRKey, 0, len(rows))
+	for _, row := range rows {
+		if !row.header {
+			keys = append(keys, row.key)
+		}
+	}
+	return keys
+}
+
+func (m *Model) selectKey(key domain.PRKey) {
+	for index, candidate := range m.filtered(m.tab) {
+		if candidate == key {
+			m.selected[m.tab] = index
+			return
+		}
+	}
 }
 
 func (m Model) selectedPR() (domain.PullRequest, bool) {

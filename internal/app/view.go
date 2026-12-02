@@ -88,12 +88,7 @@ func (m Model) tabsView() string {
 		parts = append(parts, style.Render(label))
 	}
 	tabs := strings.Join(parts, " ")
-	host := m.store.Account.Host
-	if host == "" {
-		host = "github.com"
-	}
-	gap := max(1, m.width-lipgloss.Width(tabs)-lipgloss.Width(host))
-	bar := ansi.Truncate(tabs+strings.Repeat(" ", gap)+host, max(1, m.width), "")
+	bar := ansi.Truncate(tabs, max(1, m.width), "")
 	rule := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(strings.Repeat("─", max(1, m.width)))
 	return bar + "\n" + rule + "\n"
 }
@@ -160,14 +155,18 @@ func (m Model) listView(height, width int) string {
 		}
 		return "No pull requests loaded or matched."
 	}
-	index := min(m.selected[m.tab], len(keys)-1)
-	visible := max(1, height/prRowHeight)
-	start := windowStart(index, visible)
-	lines := make([]string, 0, visible*prRowHeight)
-	for row := start; row < len(keys) && row < start+visible; row++ {
-		pr := m.store.Entities[keys[row]]
+	rows := m.listRows(m.tab)
+	selected := m.selectedListRow(rows)
+	visibleRows := listWindow(rows, selected, height)
+	lines := make([]string, 0, height)
+	for _, row := range visibleRows {
+		if rows[row].header {
+			lines = append(lines, lipgloss.NewStyle().Bold(true).Foreground(themeColor(m.palette().Accent)).Render(fitLine(rows[row].repository, width)))
+			continue
+		}
+		pr := m.store.Entities[rows[row].key]
 		marker := " "
-		if row == index {
+		if row == selected {
 			marker = "▶"
 		}
 		latest, kinds := m.unreadActivity(pr.Key)
@@ -185,17 +184,28 @@ func (m Model) listView(height, width int) string {
 		}
 		icon := m.stateIcon(pr)
 		commentsStart, checksStart, updatedStart := listColumns(width)
-		prefix := fmt.Sprintf("%s%s %s ", marker, unread, icon)
-		repository := lipgloss.NewStyle().Foreground(lipgloss.Color("#BFD7FF")).Render(pr.Repository)
+		treeStyle := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted))
+		top, branch, continuation := "", "", ""
+		if rows[row].grouped {
+			top, branch, continuation = "│  ", "├─ ", "│  "
+			if rows[row].last {
+				branch, continuation = "└─ ", "   "
+			}
+		}
+		prefix := fmt.Sprintf("%s%s%s %s ", marker, treeStyle.Render(branch), unread, icon)
 		number := lipgloss.NewStyle().Foreground(lipgloss.Color("#C084FC")).Bold(true).Render(fmt.Sprintf("#%d", pr.Number))
-		description := repository + " " + number
+		description := number
+		if !rows[row].grouped {
+			description = lipgloss.NewStyle().Foreground(lipgloss.Color("#BFD7FF")).Render(pr.Repository) + " " + number
+		}
 		if m.tab != domain.TabMine {
 			description += " · @" + pr.Author
 		}
 		indent := lipgloss.Width(prefix)
 		textWidth := max(4, commentsStart-indent)
-		padding := strings.Repeat(" ", indent)
-		first := fitLine(padding+ansi.Truncate(description, textWidth, "…"), width)
+		padding := " " + treeStyle.Render(continuation) + strings.Repeat(" ", indent-1-lipgloss.Width(continuation))
+		topPadding := " " + treeStyle.Render(top) + strings.Repeat(" ", indent-1-lipgloss.Width(top))
+		first := fitLine(topPadding+ansi.Truncate(description, textWidth, "…"), width)
 		title := lipgloss.NewStyle().Foreground(lipgloss.Color("#D1D5DB")).Render(pr.Title)
 		second := fitLine(prefix+ansi.Truncate(title, textWidth, "…"), commentsStart)
 		second += centerCell(comments, checksStart-commentsStart)
@@ -204,25 +214,43 @@ func (m Model) listView(height, width int) string {
 		second = fitLine(second, width)
 		branches := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(pr.BaseBranch + " ← " + pr.HeadBranch)
 		third := fitLine(padding+ansi.Truncate(branches, textWidth, "…"), width)
-		if row == index {
+		if row == selected {
 			first = m.highlightLine(lipgloss.NewStyle().Bold(true).Render(first))
 			second = m.highlightLine(second)
 			third = m.highlightLine(third)
 		}
-		separator := lipgloss.NewStyle().Foreground(lipgloss.Color("#26313A")).
-			Render(strings.Repeat("─", width))
-		lines = append(lines, first, second, third, separator)
+		lines = append(lines, first, second, third, fitLine(padding, width))
 	}
 	return strings.Join(lines, "\n")
 }
 
 const prRowHeight = 4
 
-func windowStart(index, visible int) int {
-	if index >= visible {
-		return index - visible + 1
+func listRowHeight(row listRow) int {
+	if row.header {
+		return 1
 	}
-	return 0
+	return prRowHeight
+}
+
+func listWindow(rows []listRow, selected, height int) []int {
+	start := min(max(0, selected), len(rows)-1)
+	used := listRowHeight(rows[start])
+	for start > 0 && used+listRowHeight(rows[start-1]) <= height {
+		start--
+		used += listRowHeight(rows[start])
+	}
+	end := start
+	used = 0
+	for end < len(rows) && (end == start || used+listRowHeight(rows[end]) <= height) {
+		used += listRowHeight(rows[end])
+		end++
+	}
+	visible := make([]int, 0, end-start+1)
+	for index := start; index < end; index++ {
+		visible = append(visible, index)
+	}
+	return visible
 }
 
 func (m Model) highlightLine(line string) string {
@@ -544,6 +572,7 @@ func (m Model) settingsView() string {
 		"Icons                " + m.settings.IconMode,
 		"Show preview         " + boolLabel(m.settings.ShowPreview),
 		"Color scheme         " + m.settings.Theme,
+		"Group by repository  " + boolLabel(m.settings.Grouped),
 	}
 	rowWidth := 0
 	for _, row := range rows {
@@ -588,6 +617,7 @@ func (m Model) keysView() string {
 		{"View", [][2]string{
 			{"/", "filter · Esc clears"},
 			{"s", "open only / all states"},
+			{"b", "group PRs by repository"},
 			{"p", "toggle preview"},
 			{"?", "settings and help"},
 			{"q / Ctrl+c", "quit"},

@@ -22,6 +22,7 @@ type Config struct {
 	Theme                       string `json:"theme"`
 	ShowPreview                 bool   `json:"showPreview"`
 	OrganizationRefreshInterval string `json:"organizationRefreshInterval"`
+	GroupByRepository           bool   `json:"groupByRepository"`
 }
 
 func Default() Config {

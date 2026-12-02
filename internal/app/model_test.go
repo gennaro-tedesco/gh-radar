@@ -5,6 +5,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +89,12 @@ func TestSettingsEditorRespondsAndSaves(t *testing.T) {
 	got = updated.(Model)
 	if got.settings.Theme != "ansi" {
 		t.Fatalf("theme = %s", got.settings.Theme)
+	}
+	updated, _ = got.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	updated, _ = updated.(Model).updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
+	got = updated.(Model)
+	if !got.settings.Grouped || !got.settings.Config(got.config).GroupByRepository {
+		t.Fatal("group by repository setting did not toggle")
 	}
 	updated, command := got.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
 	if updated.(Model).mode != modeNormal || command == nil {
@@ -387,7 +394,82 @@ func TestPRRowAlignsCursorAndValuesOnMiddleLine(t *testing.T) {
 	if !strings.Contains(second, "0s") || strings.Contains(first, "0s") {
 		t.Fatalf("column values not on middle line:\n%s\n%s", first, second)
 	}
-	t.Logf("\n%s\n%s\n%s\n%s", first, second, third, lines[3])
+	if strings.TrimSpace(lines[3]) != "" || !strings.Contains(lines[4], "#") {
+		t.Fatalf("PRs not spaced by a blank line:\n%q\n%q", lines[3], lines[4])
+	}
+}
+
+func TestToggleRepositoryGroupingAppliesToEveryTab(t *testing.T) {
+	model := testModel()
+	extra := domain.PullRequest{
+		Key: domain.PRKey{Host: "github.com", NodeID: "four"}, Repository: "acme/api",
+		Number: 43, Title: "Four", HeadBranch: "feature/four", BaseBranch: "main",
+		State: domain.StateOpen, UpdatedAt: time.Now(),
+	}
+	model.store.Entities[extra.Key] = extra
+	model.store.Tabs[domain.TabMine] = append(model.store.Tabs[domain.TabMine], extra.Key)
+	model.store.Tabs[domain.TabReview] = model.store.Tabs[domain.TabMine]
+	model.store.Tabs[domain.TabMentions] = model.store.Tabs[domain.TabMine]
+
+	updated, _ := model.Update(key("b"))
+	model = updated.(Model)
+	if !model.groupByRepository {
+		t.Fatal("b did not enable repository grouping")
+	}
+	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
+		model.tab = tab
+		list := ansi.Strip(model.listView(40, 80))
+		if !slices.Contains(strings.Split(list, "\n"), fitLine("acme/api", 80)) || !strings.Contains(list, "├─") || !strings.Contains(list, "└─") ||
+			!strings.Contains(list, "#42") || !strings.Contains(list, "#43") || strings.Contains(list, "acme/api #") {
+			t.Fatalf("tab %s did not render grouped repository rows:\n%s", tab, list)
+		}
+	}
+
+	updated, _ = model.Update(key("b"))
+	if updated.(Model).groupByRepository {
+		t.Fatal("b did not disable repository grouping")
+	}
+}
+
+func TestGroupingRendersPRsAsTreeChildren(t *testing.T) {
+	model := testModel()
+	updated, _ := model.Update(key("b"))
+	lines := strings.Split(ansi.Strip(updated.(Model).listView(40, 80)), "\n")
+	if len(lines) < prRowHeight {
+		t.Fatalf("unexpected list size: %d", len(lines))
+	}
+	if !strings.HasPrefix(lines[1], " │") || strings.Contains(lines[1], "/") || !strings.HasPrefix(lines[2], "▶└─") {
+		t.Fatalf("grouped PR not rendered as tree child:\n%s", strings.Join(lines, "\n"))
+	}
+	if strings.Contains(lines[3], "─") || strings.TrimSpace(lines[4]) != "" || strings.TrimSpace(lines[5]) != "other/api" {
+		t.Fatalf("grouped PR still rendered with separator:\n%s", strings.Join(lines, "\n"))
+	}
+	t.Logf("\n%s", strings.Join(lines, "\n"))
+}
+
+func TestGroupedNavigationMovesBetweenPullRequests(t *testing.T) {
+	model := testModel()
+	first := model.store.Tabs[domain.TabMine][0]
+	nextRepository := model.store.Tabs[domain.TabMine][1]
+	second := domain.PullRequest{
+		Key: domain.PRKey{Host: "github.com", NodeID: "four"}, Repository: "acme/api",
+		Number: 43, Title: "Four", HeadBranch: "feature/four", BaseBranch: "main",
+		State: domain.StateOpen, UpdatedAt: time.Now(),
+	}
+	model.store.Entities[second.Key] = second
+	model.store.Tabs[domain.TabMine] = []domain.PRKey{first, nextRepository, second.Key}
+
+	updated, _ := model.Update(key("b"))
+	updated, _ = updated.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	pr, ok := updated.(Model).selectedPR()
+	if !ok || pr.Key != second.Key {
+		t.Fatalf("Down selected %#v, want %#v", pr.Key, second.Key)
+	}
+	updated, _ = updated.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	pr, ok = updated.(Model).selectedPR()
+	if !ok || pr.Key != nextRepository {
+		t.Fatalf("second Down selected %#v, want %#v", pr.Key, nextRepository)
+	}
 }
 
 func TestUnreadCommentShowsDotAndHighlightsCommentColumn(t *testing.T) {
@@ -470,7 +552,7 @@ func TestGGAndGJumpToTopAndBottom(t *testing.T) {
 	model.mode = modeSettings
 	model.settings = ui.NewSettings(model.config, model.width, model.height)
 	updated, _ = model.Update(shiftG)
-	if updated.(Model).settings.Cursor != 4 {
+	if updated.(Model).settings.Cursor != 5 {
 		t.Fatal("G did not move settings cursor to bottom")
 	}
 	updated, _ = updated.(Model).Update(g)
@@ -609,7 +691,7 @@ func TestDashboardHasNoHeaderAndStaysInsideTerminal(t *testing.T) {
 	model := testModel()
 	model.width, model.height = 100, 24
 	view := strings.TrimSuffix(model.View().Content, "\n")
-	if strings.Contains(view, "GitHub Activity") || strings.Contains(view, "@me · github.com") {
+	if strings.Contains(view, "GitHub Activity") || strings.Contains(view, "@me · github.com") || strings.Contains(view, "github.com") {
 		t.Fatal("removed dashboard header is still rendered")
 	}
 	lines := strings.Split(view, "\n")

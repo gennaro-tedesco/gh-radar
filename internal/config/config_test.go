@@ -12,6 +12,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "config.json")
 	want := Default()
 	want.RefreshInterval = "60s"
+	want.GroupByRepository = true
 	if err := Save(path, want); err != nil {
 		t.Fatal(err)
 	}
