@@ -275,15 +275,15 @@ func (m Model) listView(height, width int) string {
 		latest, kinds := m.unreadActivity(pr.Key)
 		unread := " "
 		if latest != "" {
-			unread = m.unreadDot(latest)
+			unread = m.unreadDot(latest, pr.State)
 		}
 		comments := commentCell(pr.ConversationComments)
 		if kinds[domain.ActivityComment] {
-			comments = lipgloss.NewStyle().Foreground(m.activityColor(domain.ActivityComment)).Bold(true).Render(comments)
+			comments = lipgloss.NewStyle().Foreground(m.activityColor(domain.ActivityComment, pr.State)).Bold(true).Render(comments)
 		}
 		checkValue := checkCount(pr.Checks)
 		if kinds[domain.ActivityCheck] {
-			checkValue = lipgloss.NewStyle().Foreground(m.activityColor(domain.ActivityCheck)).Bold(true).Render(checkValue)
+			checkValue = lipgloss.NewStyle().Foreground(m.activityColor(domain.ActivityCheck, pr.State)).Bold(true).Render(checkValue)
 		}
 		icon := m.stateIcon(pr)
 		commentsStart, checksStart, updatedStart := listColumns(width)
@@ -573,7 +573,7 @@ func (m Model) activityEntries(pr domain.PullRequest) []activityEntry {
 	muted := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted))
 	dot := func(id string) string {
 		if kind, ok := unread[id]; ok {
-			return m.unreadDot(kind) + " "
+			return m.unreadDot(kind, pr.State) + " "
 		}
 		return "  "
 	}
@@ -625,7 +625,7 @@ func (m Model) previewActivity(pr domain.PullRequest, width int) []string {
 		heading := lipgloss.NewStyle().Foreground(themeColor(m.palette().Accent)).Bold(true)
 		lines = append(lines, heading.Render("New activity"))
 		for _, event := range unread {
-			lines = append(lines, m.unreadDot(event.Kind)+" "+ansi.Truncate(event.Summary, max(1, width-2), "…"))
+			lines = append(lines, m.unreadDot(event.Kind, pr.State)+" "+ansi.Truncate(event.Summary, max(1, width-2), "…"))
 		}
 		if len(entries) > 0 {
 			rule := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(strings.Repeat("─", width))
@@ -757,6 +757,23 @@ func (m Model) keysView() string {
 			lines = append(lines, keyStyle.Render(fitLine(key[0], keyWidth))+"  "+key[1])
 		}
 	}
+	dots := []struct {
+		kind    domain.ActivityKind
+		state   domain.PRState
+		meaning string
+	}{
+		{domain.ActivityComment, "", "new comment"},
+		{domain.ActivityCheck, "", "check failing or passing again"},
+		{domain.ActivityReview, "", "new review"},
+		{domain.ActivityRequest, "", "review requested"},
+		{domain.ActivityLifecycle, domain.StateMerged, "pull request merged"},
+		{domain.ActivityLifecycle, domain.StateClosed, "pull request closed"},
+		{domain.ActivityHeadCommit, "", "new commit"},
+	}
+	lines = append(lines, "", groupStyle.Render("Notifications"))
+	for _, dot := range dots {
+		lines = append(lines, m.unreadDot(dot.kind, dot.state)+strings.Repeat(" ", max(keyWidth-1, 0))+"  "+dot.meaning)
+	}
 	return strings.Join(lines, "\n")
 }
 
@@ -796,7 +813,7 @@ func (m Model) unreadActivity(key domain.PRKey) (domain.ActivityKind, map[domain
 	return latest.Kind, kinds
 }
 
-func (m Model) activityColor(kind domain.ActivityKind) color.Color {
+func (m Model) activityColor(kind domain.ActivityKind, state domain.PRState) color.Color {
 	switch kind {
 	case domain.ActivityComment:
 		return themeColor(m.palette().Accent)
@@ -805,20 +822,28 @@ func (m Model) activityColor(kind domain.ActivityKind) color.Color {
 	case domain.ActivityReview:
 		return themeColor(m.palette().Success)
 	case domain.ActivityRequest:
-		return themeColor(m.palette().Selected)
+		return themeColor(m.palette().AccentDim)
 	case domain.ActivityNewPR:
 		return themeColor(m.palette().AccentDim)
+	case domain.ActivityLifecycle:
+		switch state {
+		case domain.StateMerged:
+			return lipgloss.Color("#A371F7")
+		case domain.StateClosed:
+			return lipgloss.Color("#F85149")
+		}
+		return themeColor(m.palette().Text)
 	default:
 		return themeColor(m.palette().Text)
 	}
 }
 
-func (m Model) unreadDot(kind domain.ActivityKind) string {
+func (m Model) unreadDot(kind domain.ActivityKind, state domain.PRState) string {
 	dot := "●"
 	if m.config.IconMode == "ascii" {
 		dot = "*"
 	}
-	return lipgloss.NewStyle().Foreground(m.activityColor(kind)).Render(dot)
+	return lipgloss.NewStyle().Foreground(m.activityColor(kind, state)).Render(dot)
 }
 
 func (m Model) stateIcon(pr domain.PullRequest) string {
