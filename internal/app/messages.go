@@ -35,8 +35,16 @@ type readmeLoadedMsg struct {
 type refreshTabResultMsg struct {
 	generation uint64
 	tab        domain.Tab
+	openOnly   bool
 	result     ghapi.TabDiscovery
 	err        error
+}
+
+type scopeLoadedMsg struct {
+	tab      domain.Tab
+	openOnly bool
+	result   ghapi.TabDiscovery
+	err      error
 }
 
 type detailLoadedMsg struct {

@@ -64,6 +64,7 @@ func TestLiveCurrentTabReachesRenderedDashboard(t *testing.T) {
 	updated, _ := model.Update(refreshTabResultMsg{
 		generation: 1,
 		tab:        domain.TabMine,
+		openOnly:   true,
 		result:     found,
 	})
 	rendered := updated.(Model)

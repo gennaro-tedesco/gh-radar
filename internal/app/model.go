@@ -55,7 +55,7 @@ type Model struct {
 	previewScroll       int
 	previewScrollKey    domain.PRKey
 	previewVisible      bool
-	showAllStates       bool
+	showAllStates       [domain.TabCount]bool
 	focus               int
 	mode                mode
 	settings            *ui.Settings
@@ -119,7 +119,7 @@ func (m Model) filtered(tab domain.Tab) []domain.PRKey {
 	cutoff := time.Now().Add(-m.historyWindow())
 	for _, key := range m.store.Tabs[tab] {
 		pr := m.store.Entities[key]
-		if !m.store.Dismissed[key] && !pr.UpdatedAt.Before(cutoff) && (m.showAllStates || pr.State == domain.StateOpen) {
+		if !m.store.Dismissed[key] && !pr.UpdatedAt.Before(cutoff) && (m.showAllStates[tab] || pr.State == domain.StateOpen) {
 			keys = append(keys, key)
 		}
 	}
@@ -288,7 +288,7 @@ func (m *Model) beginRefresh() tea.Cmd {
 
 func (m Model) refreshCurrentTab() tea.Cmd {
 	tab := m.refreshOrder[m.refreshIndex]
-	return refreshTab(m.client, m.store.Account.Login, tab, m.historyWindow(), !m.showAllStates, m.generation)
+	return refreshTab(m.client, m.store.Account.Login, tab, m.historyWindow(), !m.showAllStates[tab], m.generation)
 }
 
 const maxHydrated = 50

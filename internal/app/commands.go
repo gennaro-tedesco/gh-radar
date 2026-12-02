@@ -56,7 +56,16 @@ func refreshTab(client *ghapi.Client, login string, tab domain.Tab, historyWindo
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		result, err := client.DiscoverTab(ctx, login, tab, historyWindow, openOnly)
-		return refreshTabResultMsg{generation: generation, tab: tab, result: result, err: err}
+		return refreshTabResultMsg{generation: generation, tab: tab, openOnly: openOnly, result: result, err: err}
+	}
+}
+
+func loadScope(client *ghapi.Client, login string, tab domain.Tab, historyWindow time.Duration, openOnly bool) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		result, err := client.DiscoverTab(ctx, login, tab, historyWindow, openOnly)
+		return scopeLoadedMsg{tab: tab, openOnly: openOnly, result: result, err: err}
 	}
 }
 

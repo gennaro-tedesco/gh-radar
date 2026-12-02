@@ -190,7 +190,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastError = msg.err
 			m.refreshHadError = true
 			m.status = fmt.Sprintf("%s failed · loading remaining tabs…", msg.tab)
-		} else {
+		} else if msg.openOnly != m.showAllStates[msg.tab] {
 			selected, _ := m.selectedPR()
 			m.store.Apply(msg.tab, msg.result.Items, msg.result.Total, msg.result.Partial, time.Now())
 			m.reconcile(selected.Key)
@@ -231,6 +231,21 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			commands = append(commands, m.beginRefresh())
 		}
 		return m, tea.Batch(commands...)
+	case scopeLoadedMsg:
+		if msg.openOnly == m.showAllStates[msg.tab] {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.lastError = msg.err
+			m.status = fmt.Sprintf("%s failed", msg.tab)
+			return m, nil
+		}
+		selected, _ := m.selectedPR()
+		m.store.Apply(msg.tab, msg.result.Items, msg.result.Total, msg.result.Partial, time.Now())
+		m.reconcile(selected.Key)
+		m.cacheDirty = true
+		m.status = fmt.Sprintf("%s loaded", msg.tab)
+		return m, m.requestDescriptions(m.store.Tabs[msg.tab])
 	case detailLoadedMsg:
 		if msg.generation != m.generation {
 			return m, nil
@@ -562,9 +577,13 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.focus = 0
 		}
 	case "s":
-		m.showAllStates = !m.showAllStates
+		m.showAllStates[m.tab] = !m.showAllStates[m.tab]
 		m.selected[m.tab] = 0
-		return m, m.beginRefresh()
+		if m.store.Account.Login == "" {
+			return m, nil
+		}
+		m.status = fmt.Sprintf("Loading %s…", m.tab)
+		return m, loadScope(m.client, m.store.Account.Login, m.tab, m.historyWindow(), !m.showAllStates[m.tab])
 	case "?":
 		m.mode = modeSettings
 		m.settings = ui.NewSettings(m.config, m.width, m.height)
