@@ -550,7 +550,10 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "/":
 		m.mode = modeSearch
 	case "r":
-		return m, m.beginRefresh()
+		command := m.beginRefresh()
+		m.snackbarGeneration++
+		m.snackbar = "Refreshing…"
+		return m, tea.Batch(command, expireSnackbar(m.snackbarGeneration))
 	case "b":
 		m.groupByRepository = !m.groupByRepository
 	case "p":

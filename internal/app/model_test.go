@@ -953,6 +953,18 @@ func TestYankCopiesSelectedPullRequestURL(t *testing.T) {
 	}
 }
 
+func TestRefreshKeyShowsSnackbar(t *testing.T) {
+	m := testModel()
+	next, command := m.updateNormal(key("r"))
+	m = next.(Model)
+	if command == nil {
+		t.Fatal("refresh returned no command")
+	}
+	if !strings.Contains(m.footerView(), "Refreshing…") {
+		t.Fatalf("refresh snackbar missing from footer: %q", m.footerView())
+	}
+}
+
 func TestPreviewHeaderShowsDiffSize(t *testing.T) {
 	m := testModel()
 	pr, _ := m.selectedPR()
