@@ -2,7 +2,7 @@
 // FEATURE: Interactive Settings
 package ui
 
-import "github.com/gennaro-tedesco/gh-glance/internal/config"
+import "github.com/gennaro-tedesco/gh-radar/internal/config"
 
 type Settings struct {
 	Cursor      int

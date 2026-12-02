@@ -1,4 +1,4 @@
-module github.com/gennaro-tedesco/gh-glance
+module github.com/gennaro-tedesco/gh-radar
 
 go 1.27.4
 

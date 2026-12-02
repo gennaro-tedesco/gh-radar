@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gennaro-tedesco/gh-glance/internal/domain"
+	"github.com/gennaro-tedesco/gh-radar/internal/domain"
 )
 
 func TestNewCommentIDDetectedWhenCountIsUnchanged(t *testing.T) {

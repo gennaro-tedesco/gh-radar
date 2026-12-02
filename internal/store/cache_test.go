@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/gennaro-tedesco/gh-glance/internal/domain"
+	"github.com/gennaro-tedesco/gh-radar/internal/domain"
 )
 
 func TestCacheRoundTripAndAccountIsolation(t *testing.T) {

@@ -10,15 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gennaro-tedesco/gh-glance/internal/config"
-	"github.com/gennaro-tedesco/gh-glance/internal/domain"
-	ghapi "github.com/gennaro-tedesco/gh-glance/internal/github"
-	"github.com/gennaro-tedesco/gh-glance/internal/store"
+	"github.com/gennaro-tedesco/gh-radar/internal/config"
+	"github.com/gennaro-tedesco/gh-radar/internal/domain"
+	ghapi "github.com/gennaro-tedesco/gh-radar/internal/github"
+	"github.com/gennaro-tedesco/gh-radar/internal/store"
 )
 
 func TestLiveCurrentTabReachesRenderedDashboard(t *testing.T) {
-	if os.Getenv("GH_GLANCE_LIVE") != "1" {
-		t.Skip("set GH_GLANCE_LIVE=1 to run authenticated UI integration")
+	if os.Getenv("GH_RADAR_LIVE") != "1" {
+		t.Skip("set GH_RADAR_LIVE=1 to run authenticated UI integration")
 	}
 	client, err := ghapi.NewClient("github.com")
 	if err != nil {

@@ -1,4 +1,4 @@
-// gh-glance is a global pull-request dashboard for GitHub CLI.
+// gh-radar is a global pull-request dashboard for GitHub CLI.
 // FEATURE: Command Entry Point
 package main
 
@@ -10,10 +10,10 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/gennaro-tedesco/gh-glance/internal/app"
-	"github.com/gennaro-tedesco/gh-glance/internal/config"
-	ghapi "github.com/gennaro-tedesco/gh-glance/internal/github"
-	"github.com/gennaro-tedesco/gh-glance/internal/store"
+	"github.com/gennaro-tedesco/gh-radar/internal/app"
+	"github.com/gennaro-tedesco/gh-radar/internal/config"
+	ghapi "github.com/gennaro-tedesco/gh-radar/internal/github"
+	"github.com/gennaro-tedesco/gh-radar/internal/store"
 )
 
 const version = "0.1.0-dev"
@@ -77,6 +77,6 @@ func defaultHost() string {
 }
 
 func exit(err error) {
-	fmt.Fprintln(os.Stderr, "gh-glance:", err)
+	fmt.Fprintln(os.Stderr, "gh-radar:", err)
 	os.Exit(1)
 }

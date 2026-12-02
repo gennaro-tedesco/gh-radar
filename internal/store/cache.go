@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/gennaro-tedesco/gh-glance/internal/domain"
+	"github.com/gennaro-tedesco/gh-radar/internal/domain"
 )
 
 const cacheVersion = 3
@@ -27,7 +27,7 @@ func CachePath(account domain.Account) (string, error) {
 	}
 	sum := sha256.Sum256([]byte(account.Host + "\x00" + account.Login))
 	namespace := hex.EncodeToString(sum[:12])
-	return filepath.Join(root, "gh-glance", namespace, "state.json"), nil
+	return filepath.Join(root, "gh-radar", namespace, "state.json"), nil
 }
 
 func LoadCache(path string, account domain.Account) (State, error) {

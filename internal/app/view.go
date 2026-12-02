@@ -13,7 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/gennaro-tedesco/gh-glance/internal/domain"
+	"github.com/gennaro-tedesco/gh-radar/internal/domain"
 )
 
 func (m Model) View() tea.View {

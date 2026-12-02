@@ -1,1 +1,1 @@
-# gh-glance
+# gh-radar

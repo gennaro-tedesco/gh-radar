@@ -9,10 +9,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/cli/go-gh/v2/pkg/browser"
-	"github.com/gennaro-tedesco/gh-glance/internal/config"
-	"github.com/gennaro-tedesco/gh-glance/internal/domain"
-	ghapi "github.com/gennaro-tedesco/gh-glance/internal/github"
-	"github.com/gennaro-tedesco/gh-glance/internal/store"
+	"github.com/gennaro-tedesco/gh-radar/internal/config"
+	"github.com/gennaro-tedesco/gh-radar/internal/domain"
+	ghapi "github.com/gennaro-tedesco/gh-radar/internal/github"
+	"github.com/gennaro-tedesco/gh-radar/internal/store"
 )
 
 func loadIdentity(client *ghapi.Client) tea.Cmd {

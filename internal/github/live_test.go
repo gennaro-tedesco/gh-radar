@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gennaro-tedesco/gh-glance/internal/domain"
+	"github.com/gennaro-tedesco/gh-radar/internal/domain"
 )
 
 func TestLiveSchema(t *testing.T) {
-	if os.Getenv("GH_GLANCE_LIVE") != "1" {
-		t.Skip("set GH_GLANCE_LIVE=1 to run authenticated schema verification")
+	if os.Getenv("GH_RADAR_LIVE") != "1" {
+		t.Skip("set GH_RADAR_LIVE=1 to run authenticated schema verification")
 	}
 	client, err := NewClient("github.com")
 	if err != nil {

@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/gennaro-tedesco/gh-glance/internal/domain"
+	"github.com/gennaro-tedesco/gh-radar/internal/domain"
 )
 
 type State struct {

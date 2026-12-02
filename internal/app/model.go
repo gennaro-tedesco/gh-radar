@@ -11,11 +11,11 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/gennaro-tedesco/gh-glance/internal/config"
-	"github.com/gennaro-tedesco/gh-glance/internal/domain"
-	ghapi "github.com/gennaro-tedesco/gh-glance/internal/github"
-	"github.com/gennaro-tedesco/gh-glance/internal/store"
-	"github.com/gennaro-tedesco/gh-glance/internal/ui"
+	"github.com/gennaro-tedesco/gh-radar/internal/config"
+	"github.com/gennaro-tedesco/gh-radar/internal/domain"
+	ghapi "github.com/gennaro-tedesco/gh-radar/internal/github"
+	"github.com/gennaro-tedesco/gh-radar/internal/store"
+	"github.com/gennaro-tedesco/gh-radar/internal/ui"
 )
 
 type mode int

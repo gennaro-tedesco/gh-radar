@@ -9,7 +9,7 @@ import (
 	"time"
 
 	graphql "github.com/cli/shurcooL-graphql"
-	"github.com/gennaro-tedesco/gh-glance/internal/domain"
+	"github.com/gennaro-tedesco/gh-radar/internal/domain"
 )
 
 const (

@@ -1,4 +1,4 @@
-// Package config loads and atomically saves gh-glance preferences.
+// Package config loads and atomically saves gh-radar preferences.
 // FEATURE: Configuration
 package config
 
@@ -82,7 +82,7 @@ func Path() (string, error) {
 	if !filepath.IsAbs(root) {
 		return "", errors.New("XDG_CONFIG_HOME must be an absolute path")
 	}
-	return filepath.Join(root, "gh-glance", "config.json"), nil
+	return filepath.Join(root, "gh-radar", "config.json"), nil
 }
 
 func Load(path string) (Config, error) {

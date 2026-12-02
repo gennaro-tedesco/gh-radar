@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"sort"
 
-	"github.com/gennaro-tedesco/gh-glance/internal/domain"
+	"github.com/gennaro-tedesco/gh-radar/internal/domain"
 )
 
 func (c *Client) Identity(ctx context.Context) (domain.Account, error) {

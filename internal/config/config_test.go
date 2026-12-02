@@ -48,7 +48,7 @@ func TestPathUsesXDGConfigHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if path != "/custom/config/gh-glance/config.json" {
+	if path != "/custom/config/gh-radar/config.json" {
 		t.Fatalf("path = %q", path)
 	}
 }
