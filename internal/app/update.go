@@ -14,7 +14,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/gennaro-tedesco/gh-glance/internal/config"
 	"github.com/gennaro-tedesco/gh-glance/internal/domain"
-	ghapi "github.com/gennaro-tedesco/gh-glance/internal/github"
 	"github.com/gennaro-tedesco/gh-glance/internal/store"
 	"github.com/gennaro-tedesco/gh-glance/internal/ui"
 )
@@ -22,7 +21,8 @@ import (
 func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	next, command := m.update(message)
 	model := next.(Model)
-	commands := []tea.Cmd{command, model.requestClosedBy(), model.requestSelectedDescription()}
+	pr, selected := model.selectedPR()
+	commands := []tea.Cmd{command, model.requestClosedBy(pr, selected), model.requestSelectedDescription(pr, selected), model.flushCache()}
 	if model.loadingDescriptions() && !model.spinning {
 		model.spinning = true
 		commands = append(commands, model.spinner.Tick)
@@ -30,11 +30,18 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	return model, tea.Batch(commands...)
 }
 
-func (m *Model) requestClosedBy() tea.Cmd {
+func (m *Model) flushCache() tea.Cmd {
+	if !m.cacheDirty || m.refreshing || m.hydrationIndex < len(m.hydrationQueue) {
+		return nil
+	}
+	m.cacheDirty = false
+	return m.persist()
+}
+
+func (m *Model) requestClosedBy(pr domain.PullRequest, ok bool) tea.Cmd {
 	if m.client == nil || !m.previewVisible {
 		return nil
 	}
-	pr, ok := m.selectedPR()
 	if !ok || pr.State == domain.StateOpen || pr.ClosedBy != "" || m.closedByRequested[pr.Key] {
 		return nil
 	}
@@ -71,9 +78,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.store.SetDescriptions(bodies)
-		if !m.noCache && m.cachePath != "" {
-			return m, saveCache(m.cachePath, m.store)
-		}
+		m.cacheDirty = true
 		return m, nil
 	case closedByLoadedMsg:
 		if msg.err != nil {
@@ -86,9 +91,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		pr.ClosedBy = msg.login
 		m.store.Entities[msg.key] = pr
-		if !m.noCache && m.cachePath != "" {
-			return m, saveCache(m.cachePath, m.store)
-		}
+		m.cacheDirty = true
 		return m, nil
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -134,13 +137,10 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = fmt.Sprintf("%s failed · loading remaining tabs…", msg.tab)
 		} else {
 			selected, _ := m.selectedPR()
-			m.applyTabDiscovery(msg.tab, msg.result)
+			m.store.Apply(msg.tab, msg.result.Items, msg.result.Total, msg.result.Partial, time.Now())
 			m.reconcile(selected.Key)
 			prefetch = m.requestDescriptions(m.store.Tabs[msg.tab])
 			m.refreshAnySuccess = true
-			if !m.refreshBaseline && m.refreshIndex < len(m.refreshOrder)-1 {
-				m.store.Baseline = false
-			}
 			m.status = fmt.Sprintf("%s loaded · refreshing remaining tabs…", msg.tab)
 		}
 		m.refreshIndex++
@@ -150,6 +150,8 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshing = false
 		if m.refreshAnySuccess {
 			m.store.Baseline = true
+			m.store.Prune()
+			m.cacheDirty = true
 		}
 		nextInterval := m.interval()
 		if m.refreshHadError {
@@ -164,9 +166,6 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.timerGeneration++
 		commands := []tea.Cmd{prefetch, schedule(nextInterval, m.timerGeneration)}
-		if !m.noCache && m.cachePath != "" && m.refreshAnySuccess {
-			commands = append(commands, saveCache(m.cachePath, m.store))
-		}
 		if !m.refreshQueued {
 			if command := m.beginHydration(); command != nil {
 				commands = append(commands, command)
@@ -201,13 +200,11 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			m.store.SetDescriptions(bodies)
+			m.cacheDirty = true
 		}
 		m.hydrationIndex++
 		if m.hydrationIndex < len(m.hydrationQueue) {
 			return m, hydrate(m.client, m.hydrationQueue[m.hydrationIndex], m.generation)
-		}
-		if !m.noCache && m.cachePath != "" {
-			return m, saveCache(m.cachePath, m.store)
 		}
 		return m, nil
 	case tickMsg:
@@ -263,23 +260,6 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	return m.updateNormal(key)
-}
-
-func (m *Model) applyTabDiscovery(tab domain.Tab, result ghapi.TabDiscovery) {
-	discovery := ghapi.Discovery{FinishedAt: time.Now(), Rate: result.Rate}
-	for candidate := domain.Tab(0); candidate < domain.TabCount; candidate++ {
-		discovery.Total[candidate] = m.store.Total[candidate]
-		discovery.Partial[candidate] = m.store.Partial[candidate]
-		for _, key := range m.store.Tabs[candidate] {
-			if pr, exists := m.store.Entities[key]; exists {
-				discovery.ByTab[candidate] = append(discovery.ByTab[candidate], pr)
-			}
-		}
-	}
-	discovery.ByTab[tab] = result.Items
-	discovery.Total[tab] = result.Total
-	discovery.Partial[tab] = result.Partial
-	m.store.Apply(discovery, discovery.FinishedAt)
 }
 
 func (m Model) updateSettings(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {

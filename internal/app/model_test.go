@@ -765,6 +765,34 @@ func TestOrganizationsLoadOnlyWhenSettingsOpen(t *testing.T) {
 	}
 }
 
+func TestCacheSavedOnceWhenCycleIsIdle(t *testing.T) {
+	model := testModel()
+	model.cachePath = t.TempDir() + "/state.json"
+	model.refreshing = true
+	key := model.store.Tabs[domain.TabMine][0]
+	updated, _ := model.Update(descriptionsLoadedMsg{keys: []domain.PRKey{key}, bodies: map[string]string{key.NodeID: "body"}})
+	model = updated.(Model)
+	if !model.cacheDirty {
+		t.Fatal("cache saved while refresh still running")
+	}
+	model.refreshing = false
+	updated, _ = model.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	model = updated.(Model)
+	if model.cacheDirty {
+		t.Fatal("cache not saved once the cycle became idle")
+	}
+}
+
+func TestMarkdownCacheKeepsOnlyCurrentWidth(t *testing.T) {
+	cache := &markdownCache{}
+	cache.render("first", 40, false)
+	cache.render("second", 40, false)
+	cache.render("first", 50, false)
+	if len(cache.lines) != 1 || cache.width != 50 {
+		t.Fatalf("cache holds %d entries for width %d, want 1 for width 50", len(cache.lines), cache.width)
+	}
+}
+
 func testModel() Model {
 	account := domain.Account{Host: "github.com", Login: "me"}
 	state := store.New(account)
@@ -774,11 +802,9 @@ func testModel() Model {
 		{Key: domain.PRKey{Host: "github.com", NodeID: "two"}, Repository: "other/api", Number: 42, Title: "Two", HeadBranch: "feature/two", BaseBranch: "main", State: domain.StateOpen, UpdatedAt: now},
 		{Key: domain.PRKey{Host: "github.com", NodeID: "three"}, Repository: "acme/web", Number: 142, Title: "Three", HeadBranch: "feature/three", BaseBranch: "main", State: domain.StateOpen, UpdatedAt: now},
 	}
-	discovery := ghapi.Discovery{FinishedAt: now}
-	discovery.ByTab[domain.TabMine] = values
-	discovery.Total[domain.TabMine] = len(values)
-	state.Apply(discovery, now)
-	return Model{config: config.Default(), store: state, tab: domain.TabMine, previewVisible: true, width: 120, height: 30}
+	state.Apply(domain.TabMine, values, len(values), false, now)
+	state.Baseline = true
+	return Model{config: config.Default(), store: state, tab: domain.TabMine, previewVisible: true, width: 120, height: 30, markdown: &markdownCache{}}
 }
 
 func key(value string) tea.KeyPressMsg {
@@ -816,7 +842,7 @@ func TestPreviewOverflowDoesNotMutateMarkdownCache(t *testing.T) {
 	body := strings.Repeat("A distinct line of cached Markdown.\n", 50)
 	model.store.SetDescriptions(map[domain.PRKey]string{key: body})
 	width, height := model.previewSize()
-	before := strings.Join(renderMarkdown(body, width, false), "\n")
+	before := strings.Join(model.markdown.render(body, width, false), "\n")
 
 	for scroll := range 10 {
 		model.previewScrollKey = key
@@ -824,7 +850,7 @@ func TestPreviewOverflowDoesNotMutateMarkdownCache(t *testing.T) {
 		model.previewView(width, height)
 	}
 
-	after := strings.Join(renderMarkdown(body, width, false), "\n")
+	after := strings.Join(model.markdown.render(body, width, false), "\n")
 	if after != before {
 		t.Fatal("preview overflow markers mutated cached Markdown")
 	}

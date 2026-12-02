@@ -17,14 +17,6 @@ const (
 	maxSearchResults = 1000
 )
 
-type Discovery struct {
-	ByTab      [domain.TabCount][]domain.PullRequest
-	Total      [domain.TabCount]int
-	Partial    [domain.TabCount]bool
-	Rate       RateLimit
-	FinishedAt time.Time
-}
-
 type RateLimit struct {
 	Cost      int
 	Remaining int

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/gennaro-tedesco/gh-glance/internal/domain"
-	ghapi "github.com/gennaro-tedesco/gh-glance/internal/github"
 )
 
 type State struct {
@@ -29,26 +28,24 @@ func New(account domain.Account) State {
 	return State{Account: account, Entities: make(map[domain.PRKey]domain.PullRequest)}
 }
 
-func (s *State) Apply(discovery ghapi.Discovery, now time.Time) {
+func (s *State) Apply(tab domain.Tab, items []domain.PullRequest, total int, partial bool, now time.Time) {
 	if s.Entities == nil {
 		s.Entities = make(map[domain.PRKey]domain.PullRequest)
 	}
-	incoming := make(map[domain.PRKey]domain.PullRequest)
-	var memberships [domain.TabCount][]domain.PRKey
-	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
-		seen := make(map[domain.PRKey]bool)
-		for _, pr := range discovery.ByTab[tab] {
-			incoming[pr.Key] = pr
-			if !seen[pr.Key] {
-				memberships[tab] = append(memberships[tab], pr.Key)
-				seen[pr.Key] = true
-			}
+	incoming := make(map[domain.PRKey]domain.PullRequest, len(items))
+	membership := make([]domain.PRKey, 0, len(items))
+	for _, pr := range items {
+		if _, seen := incoming[pr.Key]; !seen {
+			membership = append(membership, pr.Key)
 		}
+		incoming[pr.Key] = pr
 	}
-	if s.Baseline {
-		s.detectMembershipChanges(memberships, incoming, now)
+	if s.Baseline && tab == domain.TabReview {
+		s.detectReviewChanges(membership, incoming, now)
 	}
-	s.retainMentionHistory(&memberships, incoming, now)
+	if tab == domain.TabMentions {
+		s.retainMentionHistory(&membership, incoming, now)
+	}
 	for key, current := range incoming {
 		previous, exists := s.Entities[key]
 		if exists {
@@ -61,12 +58,30 @@ func (s *State) Apply(discovery ghapi.Discovery, now time.Time) {
 		}
 		s.Entities[key] = current
 	}
-	s.Tabs = memberships
-	s.Partial = discovery.Partial
-	s.Total = discovery.Total
-	s.LastSuccess = discovery.FinishedAt
-	s.Baseline = true
+	s.Tabs[tab] = membership
+	s.Partial[tab] = partial
+	s.Total[tab] = total
+	s.LastSuccess = now
 	s.trim()
+}
+
+func (s *State) Prune() {
+	listed := make(map[domain.PRKey]bool)
+	for _, keys := range s.Tabs {
+		for _, key := range keys {
+			listed[key] = true
+		}
+	}
+	for key := range s.Entities {
+		if !listed[key] {
+			delete(s.Entities, key)
+		}
+	}
+	for key := range s.Descriptions {
+		if !listed[key] {
+			delete(s.Descriptions, key)
+		}
+	}
 }
 
 func preserveIncomplete(previous, current domain.PullRequest) domain.PullRequest {
@@ -107,9 +122,9 @@ func (s *State) MergeDetails(items []domain.PullRequest, now time.Time) {
 	}
 }
 
-func (s *State) detectMembershipChanges(memberships [domain.TabCount][]domain.PRKey, incoming map[domain.PRKey]domain.PullRequest, now time.Time) {
+func (s *State) detectReviewChanges(membership []domain.PRKey, incoming map[domain.PRKey]domain.PullRequest, now time.Time) {
 	oldReview := keySet(s.Tabs[domain.TabReview])
-	newReview := keySet(memberships[domain.TabReview])
+	newReview := keySet(membership)
 	for key := range newReview {
 		if !oldReview[key] {
 			if _, existed := s.Entities[key]; existed && incoming[key].State == domain.StateOpen {
@@ -125,8 +140,8 @@ func (s *State) detectMembershipChanges(memberships [domain.TabCount][]domain.PR
 	}
 }
 
-func (s *State) retainMentionHistory(tabs *[domain.TabCount][]domain.PRKey, incoming map[domain.PRKey]domain.PullRequest, now time.Time) {
-	current := keySet(tabs[domain.TabMentions])
+func (s *State) retainMentionHistory(membership *[]domain.PRKey, incoming map[domain.PRKey]domain.PullRequest, now time.Time) {
+	current := keySet(*membership)
 	for _, oldKey := range s.Tabs[domain.TabMentions] {
 		if current[oldKey] {
 			continue
@@ -138,7 +153,7 @@ func (s *State) retainMentionHistory(tabs *[domain.TabCount][]domain.PRKey, inco
 		if _, retained := incoming[oldKey]; !retained {
 			incoming[oldKey] = old
 		}
-		tabs[domain.TabMentions] = append(tabs[domain.TabMentions], oldKey)
+		*membership = append(*membership, oldKey)
 	}
 }
 

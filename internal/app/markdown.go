@@ -8,19 +8,28 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-type markdownKey struct {
-	body  string
+type markdownCache struct {
 	width int
 	light bool
+	lines map[string][]string
 }
 
-var markdownCache = map[markdownKey][]string{}
-
-func renderMarkdown(body string, width int, light bool) []string {
-	key := markdownKey{body: body, width: width, light: light}
-	if lines, ok := markdownCache[key]; ok {
+func (c *markdownCache) render(body string, width int, light bool) []string {
+	if c == nil {
+		return renderMarkdown(body, width, light)
+	}
+	if c.lines == nil || c.width != width || c.light != light {
+		*c = markdownCache{width: width, light: light, lines: make(map[string][]string)}
+	}
+	if lines, ok := c.lines[body]; ok {
 		return lines
 	}
+	lines := renderMarkdown(body, width, light)
+	c.lines[body] = lines
+	return lines
+}
+
+func renderMarkdown(body string, width int, light bool) []string {
 	style := styles.DarkStyleConfig
 	if light {
 		style = styles.LightStyleConfig
@@ -34,7 +43,5 @@ func renderMarkdown(body string, width int, light bool) []string {
 			rendered = strings.Trim(output, "\n")
 		}
 	}
-	lines := strings.Split(rendered, "\n")
-	markdownCache[key] = lines
-	return lines
+	return strings.Split(rendered, "\n")
 }

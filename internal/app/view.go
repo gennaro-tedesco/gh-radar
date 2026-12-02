@@ -17,6 +17,7 @@ import (
 )
 
 func (m Model) View() tea.View {
+	m = m.withVisibleKeys()
 	var content string
 	switch m.mode {
 	case modeSettings:
@@ -401,7 +402,7 @@ func (m Model) previewOverview(pr domain.PullRequest, width int) []string {
 	case loaded && body == "":
 		return []string{muted.Render("No description provided.")}
 	case loaded:
-		return renderMarkdown(body, max(10, width), m.config.Theme == "catppuccin-latte")
+		return m.markdown.render(body, max(10, width), m.config.Theme == "catppuccin-latte")
 	case pr.State != domain.StateOpen:
 		return []string{muted.Render("Descriptions are only loaded for open pull requests.")}
 	case m.descriptionRequests[pr.Key] == descriptionPending:

@@ -64,6 +64,9 @@ type Model struct {
 	refreshHadError     bool
 	hydrationQueue      [][]string
 	hydrationIndex      int
+	cacheDirty          bool
+	visible             *[domain.TabCount][]domain.PRKey
+	markdown            *markdownCache
 	timerGeneration     uint64
 	status              string
 	lastError           error
@@ -75,7 +78,7 @@ func New(client *ghapi.Client, value config.Config, configPath string, noCache b
 	return Model{
 		client: client, config: value, configPath: configPath, noCache: noCache,
 		previewVisible: value.ShowPreview, groupByRepository: value.GroupByRepository,
-		width: 100, height: 30, status: "Loading identity…",
+		width: 100, height: 30, status: "Loading identity…", markdown: &markdownCache{},
 		spinner: spinner.New(spinner.WithSpinner(spinner.Dot), spinner.WithStyle(lipgloss.NewStyle().Foreground(themeColor(palettes[value.Theme].Accent)))),
 	}
 }
@@ -84,7 +87,19 @@ func (m Model) Init() tea.Cmd {
 	return loadIdentity(m.client)
 }
 
+func (m Model) withVisibleKeys() Model {
+	var visible [domain.TabCount][]domain.PRKey
+	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
+		visible[tab] = m.filtered(tab)
+	}
+	m.visible = &visible
+	return m
+}
+
 func (m Model) filtered(tab domain.Tab) []domain.PRKey {
+	if m.visible != nil {
+		return m.visible[tab]
+	}
 	keys := make([]domain.PRKey, 0, len(m.store.Tabs[tab]))
 	cutoff := time.Now().Add(-m.historyWindow())
 	for _, key := range m.store.Tabs[tab] {
@@ -237,6 +252,7 @@ func (m *Model) beginRefresh() tea.Cmd {
 		}
 	}
 	m.refreshIndex = 0
+	m.hydrationQueue, m.hydrationIndex = nil, 0
 	m.refreshBaseline = m.store.Baseline
 	m.refreshAnySuccess = false
 	m.refreshHadError = false
@@ -363,11 +379,10 @@ func (m *Model) requestDescriptions(keys []domain.PRKey) tea.Cmd {
 	return loadDescriptions(m.client, pending)
 }
 
-func (m *Model) requestSelectedDescription() tea.Cmd {
+func (m *Model) requestSelectedDescription(pr domain.PullRequest, ok bool) tea.Cmd {
 	if !m.previewVisible {
 		return nil
 	}
-	pr, ok := m.selectedPR()
 	if !ok {
 		return nil
 	}
