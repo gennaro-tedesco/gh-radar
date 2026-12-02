@@ -1065,6 +1065,25 @@ func TestRepositoryPanelSearchAndOpen(t *testing.T) {
 	}
 }
 
+func TestRepositoryPanelGGAndGJumpToTopAndBottom(t *testing.T) {
+	model := repositoryModel(t)
+	updated, _ := model.Update(key("G"))
+	model = updated.(Model)
+	if model.repoSelected != 2 {
+		t.Fatalf("G did not jump to last repository, selected %d", model.repoSelected)
+	}
+	updated, _ = model.Update(key("g"))
+	model = updated.(Model)
+	if model.repoSelected != 2 || !model.pendingG {
+		t.Fatalf("first g should only arm the sequence, selected %d pending %v", model.repoSelected, model.pendingG)
+	}
+	updated, _ = model.Update(key("g"))
+	model = updated.(Model)
+	if model.repoSelected != 0 || model.pendingG {
+		t.Fatalf("gg did not jump to first repository, selected %d", model.repoSelected)
+	}
+}
+
 func TestRepositoryPanelReplacesPullRequestListWithSameGeometry(t *testing.T) {
 	model := repositoryModel(t)
 	normal := testModel().withVisibleKeys()

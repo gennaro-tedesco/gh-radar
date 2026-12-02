@@ -445,6 +445,8 @@ func (m Model) updateSearch(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) updateRepos(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	pendingG := m.pendingG
+	m.pendingG = false
 	switch key.String() {
 	case "ctrl+c":
 		return m, tea.Quit
@@ -457,6 +459,14 @@ func (m Model) updateRepos(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	case "z", "q":
 		m.mode = modeNormal
+	case "g":
+		if pendingG {
+			m.repoSelected = 0
+		} else {
+			m.pendingG = true
+		}
+	case "G":
+		m.repoSelected = max(0, len(m.filteredRepositories())-1)
 	case "up", "k":
 		m.repoSelected = max(0, m.repoSelected-1)
 	case "down", "j":
