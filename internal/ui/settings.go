@@ -6,6 +6,8 @@ import "github.com/gennaro-tedesco/gh-radar/internal/config"
 
 type Settings struct {
 	Cursor      int
+	Tab         int
+	Scroll      [3]int
 	Refresh     string
 	History     string
 	IconMode    string

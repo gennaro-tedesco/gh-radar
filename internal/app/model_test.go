@@ -111,19 +111,19 @@ func TestSettingsEditorRespondsAndSaves(t *testing.T) {
 	if got.settings.Cursor != 1 {
 		t.Fatalf("settings cursor = %d", got.settings.Cursor)
 	}
-	updated, _ = got.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
+	updated, _ = got.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
 	got = updated.(Model)
 	if got.settings.History != "720h" {
 		t.Fatalf("history = %s", got.settings.History)
 	}
 	got.settings.Cursor = 4
-	updated, _ = got.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
+	updated, _ = got.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
 	got = updated.(Model)
 	if got.settings.Theme != "ansi" {
 		t.Fatalf("theme = %s", got.settings.Theme)
 	}
 	updated, _ = got.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
-	updated, _ = updated.(Model).updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
+	updated, _ = updated.(Model).updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
 	got = updated.(Model)
 	if !got.settings.Grouped || !got.settings.Config(got.config).GroupByRepository {
 		t.Fatal("group by repository setting did not toggle")
@@ -434,6 +434,52 @@ func TestMouseControlsSettings(t *testing.T) {
 	updated, _ = got.Update(tea.MouseWheelMsg(tea.Mouse{Button: tea.MouseWheelUp}))
 	if updated.(Model).settings.Cursor != 3 {
 		t.Fatal("wheel did not move settings cursor")
+	}
+}
+
+func TestQuestionMarkTogglesSettings(t *testing.T) {
+	model := testModel()
+	question := tea.KeyPressMsg(tea.Key{Code: '?', Text: "?"})
+	updated, _ := model.Update(question)
+	if updated.(Model).mode != modeSettings {
+		t.Fatal("? did not open settings")
+	}
+	updated, _ = updated.(Model).Update(question)
+	if got := updated.(Model); got.mode != modeNormal || got.settings != nil {
+		t.Fatal("? did not close settings")
+	}
+}
+
+func TestSettingsTabsScrollInsideTerminal(t *testing.T) {
+	model := testModel()
+	model.height = 12
+	model.mode = modeSettings
+	model.settings = ui.NewSettings(model.config, model.width, model.height)
+	updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: '3', Text: "3"}))
+	got := updated.(Model)
+	view := ansi.Strip(got.View().Content)
+	if got.settings.Tab != 2 || !strings.Contains(view, "Tabs") || strings.Contains(view, "new commit") {
+		t.Fatalf("keys tab not shown from the top:\n%s", view)
+	}
+	if lines := strings.Count(view, "\n") + 1; lines > model.height {
+		t.Fatalf("settings view has %d lines, terminal has %d", lines, model.height)
+	}
+	updated, _ = got.Update(tea.KeyPressMsg(tea.Key{Code: 'G', Text: "G"}))
+	if view := ansi.Strip(updated.(Model).View().Content); !strings.Contains(view, "new commit") {
+		t.Fatalf("G did not scroll to the last key line:\n%s", view)
+	}
+	updated, _ = updated.(Model).Update(tea.MouseWheelMsg(tea.Mouse{Button: tea.MouseWheelUp}))
+	if view := ansi.Strip(updated.(Model).View().Content); strings.Contains(view, "new commit") {
+		t.Fatal("wheel did not scroll keys up")
+	}
+	tabX := strings.Index(strings.Split(ansi.Strip(got.View().Content), "\n")[0], "Account")
+	updated, _ = updated.(Model).Update(tea.MouseClickMsg(tea.Mouse{X: tabX, Y: 0, Button: tea.MouseLeft}))
+	if updated.(Model).settings.Tab != 1 {
+		t.Fatal("clicking Account did not switch tab")
+	}
+	updated, _ = updated.(Model).Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
+	if updated.(Model).settings.Tab != 2 {
+		t.Fatal("right arrow did not move to the next settings tab")
 	}
 }
 

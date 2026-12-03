@@ -81,24 +81,32 @@ func (m Model) focusLineView(leftWidth, previewWidth, gutterWidth int) string {
 }
 
 func (m Model) tabsView() string {
+	titles := make([]string, 0, domain.TabCount)
+	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
+		titles = append(titles, m.tabTitle(tab))
+	}
+	return m.tabBar(titles, int(m.tab), func(index int) bool { return m.tabHasEntries(domain.Tab(index)) })
+}
+
+func (m Model) tabBar(titles []string, active int, enabled func(int) bool) string {
 	muted := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted))
 	accent := lipgloss.NewStyle().Foreground(themeColor(m.palette().Accent))
-	parts := make([]string, 0, domain.TabCount)
+	parts := make([]string, 0, len(titles))
 	underline := ""
-	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
+	for index, title := range titles {
 		style := lipgloss.NewStyle().
 			Padding(0, 1).
 			Foreground(lipgloss.Color("#A7B7BC"))
 		rule, char := muted, "─"
-		if tab == m.tab {
+		if index == active {
 			style = style.
 				Bold(true).
 				Foreground(lipgloss.Color("#BFD7FF"))
 			rule, char = accent, "━"
-		} else if !m.tabHasEntries(tab) {
+		} else if !enabled(index) {
 			style = style.Foreground(themeColor(m.palette().Muted))
 		}
-		label := style.Render(m.tabTitle(tab))
+		label := style.Render(title)
 		parts = append(parts, label)
 		underline += rule.Render(strings.Repeat(char, lipgloss.Width(label))) + muted.Render("─")
 	}
@@ -692,7 +700,57 @@ func (m Model) footerView() string {
 	return ansi.Truncate(lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(legend), m.width, "")
 }
 
+var settingsTabs = []string{"Settings", "Account", "Keys"}
+
+func tabIndexAt(titles []string, x int) int {
+	position := 0
+	for index, title := range titles {
+		width := lipgloss.Width(title) + 2
+		if x >= position && x < position+width {
+			return index
+		}
+		position += width + 1
+	}
+	return -1
+}
+
+func (m Model) settingsBodyHeight() int {
+	return max(1, m.height-4)
+}
+
+func (m Model) settingsWindow(total int) int {
+	height := m.settingsBodyHeight()
+	if m.settings.Tab == 0 {
+		return max(0, min(m.settings.Cursor-height/2, total-height))
+	}
+	return min(m.settings.Scroll[m.settings.Tab], max(0, total-height))
+}
+
 func (m Model) settingsView() string {
+	lines := m.settingsLines()
+	height := m.settingsBodyHeight()
+	start := m.settingsWindow(len(lines))
+	visible := slices.Clone(lines[start:min(len(lines), start+height)])
+	muted := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted))
+	if hidden := len(lines) - start - height; hidden > 0 && len(visible) > 0 {
+		visible[len(visible)-1] = muted.Render(fmt.Sprintf("↓ %d more lines", hidden+1))
+	}
+	legend := "↑↓ select · tab change · ←→ switch tab · enter save · esc cancel"
+	if m.settings.Tab != 0 {
+		legend = "↑↓ scroll · ←→ switch tab · enter save · esc cancel"
+	}
+	return m.tabBar(settingsTabs, m.settings.Tab, func(int) bool { return true }) +
+		fitBlock(strings.Join(visible, "\n"), m.width, height) + "\n\n" +
+		ansi.Truncate(muted.Render(legend), m.width, "")
+}
+
+func (m Model) settingsLines() []string {
+	switch m.settings.Tab {
+	case 1:
+		return m.accountLines()
+	case 2:
+		return strings.Split(m.keysView(), "\n")
+	}
 	entries := [][2]string{
 		{"Refresh interval", m.settings.Refresh},
 		{"History window", historyLabel(m.settings.History)},
@@ -703,7 +761,6 @@ func (m Model) settingsView() string {
 	}
 	const labelWidth = 22
 	const valueWidth = 14
-	rowWidth := 2 + labelWidth + 2 + valueWidth + 2
 	palette := m.palette()
 	muted := lipgloss.NewStyle().Foreground(themeColor(palette.Muted))
 	rows := make([]string, len(entries))
@@ -716,17 +773,7 @@ func (m Model) settingsView() string {
 			rows[index] = "  " + muted.Render(fitLine(entry[0], labelWidth)) + "  " + lipgloss.NewStyle().Foreground(themeColor(palette.Accent)).Render(entry[1])
 		}
 	}
-	section := func(title string, width int) string {
-		return lipgloss.NewStyle().Bold(true).Foreground(themeColor(palette.Accent)).Render(title) + "\n" +
-			muted.Render(strings.Repeat("─", width))
-	}
-	keys := m.keysView()
-	keysWidth := lipgloss.Width(keys)
-	left := section("Settings", rowWidth) + "\n" + strings.Join(rows, "\n") + "\n\n" +
-		section("Account", rowWidth) + "\n" + strings.Join(m.accountLines(), "\n") + "\n\n" +
-		muted.Render("↑↓ select · ←→ change · enter save · esc cancel")
-	right := section("Keys", keysWidth) + "\n" + keys
-	return lipgloss.JoinHorizontal(lipgloss.Top, left, strings.Repeat(" ", 6), right)
+	return rows
 }
 
 func (m Model) keysView() string {

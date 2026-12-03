@@ -365,26 +365,53 @@ func (m Model) updateSettings(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.pendingG = false
 	switch key.String() {
 	case "g":
-		if pendingG {
+		if !pendingG {
+			m.pendingG = true
+		} else if m.settings.Tab == 0 {
 			m.settings.Cursor = 0
 		} else {
-			m.pendingG = true
+			m.scrollSettings(-1 << 30)
 		}
 	case "G":
-		m.settings.Cursor = 5
-	case "esc":
+		if m.settings.Tab == 0 {
+			m.settings.Cursor = 5
+		} else {
+			m.scrollSettings(1 << 30)
+		}
+	case "esc", "?":
 		m.mode, m.settings = modeNormal, nil
 		return m, nil
+	case "left", "h":
+		m.settings.Tab = max(0, m.settings.Tab-1)
+	case "right", "l":
+		m.settings.Tab = min(len(settingsTabs)-1, m.settings.Tab+1)
+	case "1", "2", "3":
+		m.settings.Tab = int(key.String()[0] - '1')
 	case "up", "k":
-		m.settings.Cursor = max(0, m.settings.Cursor-1)
+		if m.settings.Tab == 0 {
+			m.settings.Cursor = max(0, m.settings.Cursor-1)
+		} else {
+			m.scrollSettings(-1)
+		}
 	case "down", "j":
-		m.settings.Cursor = min(5, m.settings.Cursor+1)
-	case "left", "h", "right", "l", "space":
+		if m.settings.Tab == 0 {
+			m.settings.Cursor = min(5, m.settings.Cursor+1)
+		} else {
+			m.scrollSettings(1)
+		}
+	case "pgup":
+		m.scrollSettings(-m.settingsBodyHeight())
+	case "pgdown":
+		m.scrollSettings(m.settingsBodyHeight())
+	case "tab", "shift+tab", "space":
+		if m.settings.Tab != 0 {
+			break
+		}
 		switch m.settings.Cursor {
 		case 0:
-			m.settings.Refresh = nextRefresh(m.settings.Refresh, key.String() == "left" || key.String() == "h")
+			m.settings.Refresh = nextRefresh(m.settings.Refresh, key.String() == "shift+tab")
 		case 1:
-			m.settings.History = nextHistory(m.settings.History, key.String() == "left" || key.String() == "h")
+			m.settings.History = nextHistory(m.settings.History, key.String() == "shift+tab")
 		case 2:
 			if m.settings.IconMode == "ascii" {
 				m.settings.IconMode = "nerd"
@@ -394,7 +421,7 @@ func (m Model) updateSettings(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case 3:
 			m.settings.ShowPreview = !m.settings.ShowPreview
 		case 4:
-			m.settings.Theme = nextTheme(m.settings.Theme, key.String() == "left" || key.String() == "h")
+			m.settings.Theme = nextTheme(m.settings.Theme, key.String() == "shift+tab")
 		case 5:
 			m.settings.Grouped = !m.settings.Grouped
 		}
@@ -722,16 +749,31 @@ func (m Model) updateSettingsMouse(message tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
 		}
 	case tea.MouseClickMsg:
-		row := mouse.Y - 2
-		if mouse.Button != tea.MouseLeft || row < 0 || row > 5 {
+		if mouse.Button != tea.MouseLeft {
+			return m, nil
+		}
+		if mouse.Y == 0 {
+			if index := tabIndexAt(settingsTabs, mouse.X); index >= 0 {
+				m.settings.Tab = index
+			}
+			return m, nil
+		}
+		row := mouse.Y - 2 + m.settingsWindow(6)
+		if m.settings.Tab != 0 || row < 0 || row > 5 {
 			return m, nil
 		}
 		if row == m.settings.Cursor {
-			return m.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
+			return m.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
 		}
 		m.settings.Cursor = row
 	}
 	return m, nil
+}
+
+func (m *Model) scrollSettings(delta int) {
+	tab := m.settings.Tab
+	limit := max(0, len(m.settingsLines())-m.settingsBodyHeight())
+	m.settings.Scroll[tab] = min(max(0, m.settings.Scroll[tab]+delta), limit)
 }
 
 func (m Model) updateRepositoryMouse(message tea.MouseMsg) (tea.Model, tea.Cmd) {
