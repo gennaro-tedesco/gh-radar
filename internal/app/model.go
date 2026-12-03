@@ -497,7 +497,7 @@ const (
 )
 
 func (m Model) animating() bool {
-	return m.loadingDescriptions() || m.notificationsLoading || slices.Contains(m.scopeLoading[:], true)
+	return m.loadingDescriptions() || m.notificationsLoading || m.refreshing || slices.Contains(m.scopeLoading[:], true)
 }
 
 func (m Model) loadingDescriptions() bool {

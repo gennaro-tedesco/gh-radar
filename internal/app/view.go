@@ -805,7 +805,11 @@ func (m Model) unreadEvents(key domain.PRKey) []domain.Activity {
 
 func (m Model) footerView() string {
 	if m.snackbar != "" {
-		return ansi.Truncate(lipgloss.NewStyle().Foreground(themeColor(m.palette().Success)).Render(m.snackbar), m.width, "")
+		text := lipgloss.NewStyle().Foreground(themeColor(m.palette().Success)).Render(m.snackbar)
+		if m.refreshing && m.snackbar == "Refreshing…" {
+			text += " " + m.spinner.View()
+		}
+		return ansi.Truncate(text, m.width, "")
 	}
 	legend := "? settings · help"
 	if m.mode == modeRepos || m.mode == modeRepoSearch {
