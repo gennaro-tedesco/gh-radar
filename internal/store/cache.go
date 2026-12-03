@@ -45,6 +45,7 @@ func LoadCache(path string, account domain.Account) (State, error) {
 	if envelope.State.Account.Host != account.Host || envelope.State.Account.Login != account.Login {
 		return State{}, errors.New("cache account mismatch")
 	}
+	envelope.State.MigrateDismissed()
 	return envelope.State, nil
 }
 

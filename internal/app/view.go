@@ -114,11 +114,12 @@ func (m Model) tabTitle(tab domain.Tab) string {
 }
 
 func (m Model) filterView(width int) string {
-	scope := "Open"
-	if m.showAllStates[m.tab] {
-		scope = "All states"
+	scope := m.scopes[m.tab].name()
+	total := m.store.Total[m.tab]
+	if m.scopes[m.tab] == scopeDismissed {
+		total = len(m.store.DismissedIn[m.tab])
 	}
-	tag := fmt.Sprintf(" %s %d/%d ", scope, len(m.filtered(m.tab)), m.store.Total[m.tab])
+	tag := fmt.Sprintf(" %s %d/%d ", scope, len(m.filtered(m.tab)), total)
 	if m.scopeLoading[m.tab] {
 		tag = fmt.Sprintf(" %s %s ", scope, strings.TrimSpace(ansi.Strip(m.spinner.View())))
 	}

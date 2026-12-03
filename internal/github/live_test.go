@@ -39,7 +39,7 @@ func TestLiveSchema(t *testing.T) {
 	started := time.Now()
 	var byTab [domain.TabCount][]domain.PullRequest
 	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
-		found, err := client.DiscoverTab(ctx, account.Login, tab, 30*24*time.Hour, false)
+		found, err := client.DiscoverTab(ctx, account.Login, tab, 30*24*time.Hour, "")
 		if err != nil {
 			t.Fatal(err)
 		}

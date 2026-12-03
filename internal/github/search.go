@@ -29,7 +29,7 @@ type TabDiscovery struct {
 	Rate    RateLimit
 }
 
-func (c *Client) DiscoverTab(ctx context.Context, login string, tab domain.Tab, historyWindow time.Duration, openOnly bool) (TabDiscovery, error) {
+func (c *Client) DiscoverTab(ctx context.Context, login string, tab domain.Tab, historyWindow time.Duration, state string) (TabDiscovery, error) {
 	qualifiers := [domain.TabCount]string{
 		"is:pr author:" + login,
 		"is:pr review-requested:" + login,
@@ -39,8 +39,8 @@ func (c *Client) DiscoverTab(ctx context.Context, login string, tab domain.Tab, 
 		return TabDiscovery{}, fmt.Errorf("invalid tab %d", tab)
 	}
 	qualifier := qualifiers[tab]
-	if openOnly {
-		qualifier += " is:open"
+	if state != "" {
+		qualifier += " " + state
 	}
 	since := time.Now().Add(-historyWindow).Format("2006-01-02")
 	items, total, partial, rate, err := c.search(ctx, qualifier+" updated:>="+since)

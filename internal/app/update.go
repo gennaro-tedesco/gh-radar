@@ -190,7 +190,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastError = msg.err
 			m.refreshHadError = true
 			m.status = fmt.Sprintf("%s failed · loading remaining tabs…", msg.tab)
-		} else if msg.openOnly != m.showAllStates[msg.tab] {
+		} else if msg.state == m.queryState(msg.tab) {
 			selected, _ := m.selectedPR()
 			m.store.Apply(msg.tab, msg.result.Items, msg.result.Total, msg.result.Partial, time.Now())
 			m.reconcile(selected.Key)
@@ -232,7 +232,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(commands...)
 	case scopeLoadedMsg:
-		if msg.openOnly == m.showAllStates[msg.tab] {
+		if msg.state != m.queryState(msg.tab) {
 			return m, nil
 		}
 		m.scopeLoading[msg.tab] = false
@@ -247,6 +247,22 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.cacheDirty = true
 		m.status = fmt.Sprintf("%s loaded", msg.tab)
 		return m, m.requestDescriptions(m.store.Tabs[msg.tab])
+	case dismissedLoadedMsg:
+		if m.scopes[msg.tab] != scopeDismissed {
+			return m, nil
+		}
+		m.scopeLoading[msg.tab] = false
+		if msg.err != nil {
+			m.lastError = msg.err
+			m.status = "Dismissed failed"
+			return m, nil
+		}
+		selected, _ := m.selectedPR()
+		m.store.Remember(msg.items)
+		m.reconcile(selected.Key)
+		m.cacheDirty = true
+		m.status = "Dismissed loaded"
+		return m, nil
 	case detailLoadedMsg:
 		if msg.generation != m.generation {
 			return m, nil
@@ -578,14 +594,24 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.focus = 0
 		}
 	case "s":
-		m.showAllStates[m.tab] = !m.showAllStates[m.tab]
+		m.scopes[m.tab] = (m.scopes[m.tab] + 1) % scopeCount
 		m.selected[m.tab] = 0
 		if m.store.Account.Login == "" {
 			return m, nil
 		}
-		m.status = fmt.Sprintf("Loading %s…", m.tab)
+		if m.scopes[m.tab] == scopeDismissed {
+			ids := m.dismissedIDs(m.tab)
+			if len(ids) == 0 {
+				m.status = "No dismissed pull requests"
+				return m, nil
+			}
+			m.scopeLoading[m.tab] = true
+			m.status = "Loading Dismissed…"
+			return m, loadDismissed(m.client, m.tab, ids)
+		}
+		m.status = fmt.Sprintf("Loading %s…", m.scopes[m.tab].name())
 		m.scopeLoading[m.tab] = true
-		return m, loadScope(m.client, m.store.Account.Login, m.tab, m.historyWindow(), !m.showAllStates[m.tab])
+		return m, loadScope(m.client, m.store.Account.Login, m.tab, m.historyWindow(), m.queryState(m.tab))
 	case "?":
 		m.mode = modeSettings
 		m.settings = ui.NewSettings(m.config, m.width, m.height)
@@ -600,9 +626,15 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if !ok {
 			return m, nil
 		}
-		m.store.Dismiss(pr.Key)
+		verb := "Dismissed"
+		if m.store.DismissedIn[m.tab][pr.Key] {
+			m.store.Undismiss(m.tab, pr.Key)
+			verb = "Restored"
+		} else {
+			m.store.Dismiss(m.tab, pr.Key)
+		}
 		m.snackbarGeneration++
-		m.snackbar = fmt.Sprintf("Dismissed %s#%d", pr.Repository, pr.Number)
+		m.snackbar = fmt.Sprintf("%s %s#%d", verb, pr.Repository, pr.Number)
 		return m, tea.Batch(m.persist(), expireSnackbar(m.snackbarGeneration))
 	case "y":
 		pr, ok := m.selectedPR()

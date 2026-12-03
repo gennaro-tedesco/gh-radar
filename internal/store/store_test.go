@@ -196,18 +196,18 @@ func TestDismissedPRReturnsOnlyWhenExplicitlyMentioned(t *testing.T) {
 	pr := samplePR(now)
 	state := New(domain.Account{Host: "github.com", Login: "me"})
 	applyAll(&state, discovery(pr), now)
-	state.Dismiss(pr.Key)
+	state.Dismiss(domain.TabMine, pr.Key)
 
 	pr.CommentSnapshots = []domain.CommentSnapshot{{ID: "c1", Actor: "bob", UpdatedAt: now, Body: "thanks @me-too and @mentor"}}
 	pr.CommentsComplete = true
 	state.MergeDetails([]domain.PullRequest{pr}, now.Add(time.Minute))
-	if !state.Dismissed[pr.Key] {
+	if !state.DismissedIn[domain.TabMine][pr.Key] {
 		t.Fatal("comment without an exact mention restored the PR")
 	}
 
 	pr.CommentSnapshots = append(pr.CommentSnapshots, domain.CommentSnapshot{ID: "c2", Actor: "bob", UpdatedAt: now, Body: "ping @Me please"})
 	state.MergeDetails([]domain.PullRequest{pr}, now.Add(2*time.Minute))
-	if state.Dismissed[pr.Key] {
+	if state.DismissedIn[domain.TabMine][pr.Key] {
 		t.Fatal("comment mentioning the account did not restore the PR")
 	}
 }
@@ -218,26 +218,71 @@ func TestDismissedPRReturnsWhenReviewMentionsAccount(t *testing.T) {
 	pr.ReviewsComplete = true
 	state := New(domain.Account{Host: "github.com", Login: "me"})
 	applyAll(&state, discovery(pr), now)
-	state.Dismiss(pr.Key)
+	state.Dismiss(domain.TabMine, pr.Key)
 
 	pr.ReviewSnapshots = []domain.ReviewSnapshot{{ID: "r1", Actor: "bob", State: "COMMENTED", SubmittedAt: now, Body: "@me can you look?"}}
 	pr.ReviewsComplete = true
 	state.MergeDetails([]domain.PullRequest{pr}, now.Add(time.Minute))
-	if state.Dismissed[pr.Key] {
+	if state.DismissedIn[domain.TabMine][pr.Key] {
 		t.Fatal("review mentioning the account did not restore the PR")
 	}
 }
 
-func TestPruneDropsDismissalsForUnlistedPullRequests(t *testing.T) {
+func TestPruneKeepsDismissedPullRequestsAndTheirEntities(t *testing.T) {
 	now := time.Now()
 	pr := samplePR(now)
 	state := New(domain.Account{Host: "github.com", Login: "me"})
 	applyAll(&state, discovery(pr), now)
-	state.Dismiss(pr.Key)
-	state.Dismiss(domain.PRKey{Host: "github.com", NodeID: "gone"})
+	gone := domain.PRKey{Host: "github.com", NodeID: "gone"}
+	state.Dismiss(domain.TabMine, pr.Key)
+	state.Dismiss(domain.TabMine, gone)
+	state.Remember([]domain.PullRequest{{Key: gone, State: domain.StateClosed}})
 	state.Prune()
-	if !state.Dismissed[pr.Key] || len(state.Dismissed) != 1 {
-		t.Fatalf("unexpected dismissed set: %#v", state.Dismissed)
+	if dismissed := state.DismissedIn[domain.TabMine]; !dismissed[pr.Key] || !dismissed[gone] || len(dismissed) != 2 {
+		t.Fatalf("unexpected dismissed set: %#v", dismissed)
+	}
+	if _, ok := state.Entities[gone]; !ok {
+		t.Fatal("dismissed pull request entity was pruned")
+	}
+}
+
+func TestUndismissRestoresPullRequest(t *testing.T) {
+	state := New(domain.Account{Host: "github.com", Login: "me"})
+	key := domain.PRKey{Host: "github.com", NodeID: "one"}
+	state.Dismiss(domain.TabMine, key)
+	state.Undismiss(domain.TabMine, key)
+	if state.DismissedIn[domain.TabMine][key] {
+		t.Fatal("pull request is still dismissed")
+	}
+}
+
+func TestDismissalIsScopedToItsTab(t *testing.T) {
+	state := New(domain.Account{Host: "github.com", Login: "me"})
+	key := domain.PRKey{Host: "github.com", NodeID: "one"}
+	state.Dismiss(domain.TabReview, key)
+	if state.DismissedIn[domain.TabMine][key] || !state.DismissedIn[domain.TabReview][key] {
+		t.Fatalf("dismissal leaked across tabs: %#v", state.DismissedIn)
+	}
+}
+
+func TestMigrateDismissedAssignsLegacyDismissalsToListingTabs(t *testing.T) {
+	now := time.Now()
+	pr := samplePR(now)
+	state := New(domain.Account{Host: "github.com", Login: "me"})
+	applyAll(&state, discovery(pr), now)
+	orphan := domain.PRKey{Host: "github.com", NodeID: "orphan"}
+	state.Dismissed = map[domain.PRKey]bool{pr.Key: true, orphan: true}
+	state.MigrateDismissed()
+	if !state.DismissedIn[domain.TabMine][pr.Key] || !state.DismissedIn[domain.TabMentions][pr.Key] || state.DismissedIn[domain.TabReview][pr.Key] {
+		t.Fatalf("legacy dismissal not assigned to listing tabs: %#v", state.DismissedIn)
+	}
+	for tab := range state.DismissedIn {
+		if state.DismissedIn[tab][orphan] {
+			t.Fatal("unlisted legacy dismissal was assigned to a tab")
+		}
+	}
+	if state.Dismissed != nil {
+		t.Fatal("legacy dismissals were not cleared")
 	}
 }
 

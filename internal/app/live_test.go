@@ -30,7 +30,7 @@ func TestLiveCurrentTabReachesRenderedDashboard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := client.DiscoverTab(ctx, account.Login, domain.TabMine, 7*24*time.Hour, true)
+	found, err := client.DiscoverTab(ctx, account.Login, domain.TabMine, 7*24*time.Hour, "is:open")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestLiveCurrentTabReachesRenderedDashboard(t *testing.T) {
 	updated, _ := model.Update(refreshTabResultMsg{
 		generation: 1,
 		tab:        domain.TabMine,
-		openOnly:   true,
+		state:      "is:open",
 		result:     found,
 	})
 	rendered := updated.(Model)

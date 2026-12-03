@@ -54,9 +54,40 @@ func TestActivityWindowAndStateFilterAreIndependent(t *testing.T) {
 	if len(model.filtered(domain.TabMine)) != 2 {
 		t.Fatal("default open state filter did not hide stale open and recent merged pull requests")
 	}
-	model.showAllStates[model.tab] = true
-	if len(model.filtered(domain.TabMine)) != 3 {
-		t.Fatal("all-states filter did not reveal recent merged pull request")
+	model.scopes[model.tab] = scopeClosed
+	if got := model.filtered(domain.TabMine); !slices.Equal(got, []domain.PRKey{key}) {
+		t.Fatalf("closed filter = %v, want only the recent merged pull request", got)
+	}
+}
+
+func TestDismissedScopeListsAndRestoresDismissedPRs(t *testing.T) {
+	model := testModel()
+	key := model.store.Tabs[domain.TabMine][0]
+	model.store.Dismiss(domain.TabMine, key)
+	model.scopes[model.tab] = scopeDismissed
+	if got := model.filtered(domain.TabMine); !slices.Equal(got, []domain.PRKey{key}) {
+		t.Fatalf("dismissed filter = %v", got)
+	}
+	updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: 'd', Text: "d"}))
+	if updated.(Model).store.DismissedIn[domain.TabMine][key] {
+		t.Fatal("d did not restore a dismissed pull request")
+	}
+	if len(updated.(Model).filtered(domain.TabMine)) != 0 {
+		t.Fatal("restored pull request still listed as dismissed")
+	}
+}
+
+func TestDismissedScopeShowsOnlyThisTabsDismissals(t *testing.T) {
+	model := testModel()
+	key := model.store.Tabs[domain.TabMine][0]
+	model.store.Dismiss(domain.TabReview, key)
+	model.scopes[domain.TabMine] = scopeDismissed
+	if got := model.filtered(domain.TabMine); len(got) != 0 {
+		t.Fatalf("other tab's dismissal listed in My PRs: %v", got)
+	}
+	model.scopes[domain.TabMine] = scopeOpen
+	if !slices.Contains(model.filtered(domain.TabMine), key) {
+		t.Fatal("PR dismissed in another tab was hidden in My PRs")
 	}
 }
 
@@ -329,7 +360,7 @@ func TestRefreshRendersCurrentTabBeforeRemainingTabs(t *testing.T) {
 	updated, command := model.Update(refreshTabResultMsg{
 		generation: 1,
 		tab:        domain.TabMine,
-		openOnly:   true,
+		state:      "is:open",
 		result:     ghapi.TabDiscovery{Items: []domain.PullRequest{pr}, Total: 1},
 	})
 	got := updated.(Model)
@@ -666,7 +697,7 @@ func TestPreviewActivityListsOnlyCommentsApprovalsAndClosing(t *testing.T) {
 		{ID: "r2", Actor: "nitpicker", State: "CHANGES_REQUESTED", SubmittedAt: time.Now().Add(-3 * time.Hour)},
 	}
 	model.store.Entities[key] = pr
-	model.showAllStates[model.tab] = true
+	model.scopes[model.tab] = scopeClosed
 	model.store.Activities = []domain.Activity{{ID: "n", PR: key, Kind: domain.ActivityNewPR, Summary: "New pull request discovered", DetectedAt: time.Now()}}
 	model.previewSection = 2
 
@@ -715,18 +746,13 @@ func TestPreviewActivitySeparatesUnreadEventsFromHistory(t *testing.T) {
 func TestClosedByIsLookedUpOnceWhenPreviewingClosedPR(t *testing.T) {
 	model := testModel()
 	model.client = &ghapi.Client{}
-	model.showAllStates[model.tab] = true
-	model.store.SetDescriptions(map[domain.PRKey]string{model.filtered(model.tab)[0]: ""})
-	key := model.filtered(model.tab)[0]
+	model.scopes[model.tab] = scopeClosed
+	key := model.store.Tabs[model.tab][0]
 	pr := model.store.Entities[key]
-	updated, command := model.Update(tea.KeyPressMsg(tea.Key{Code: 'x', Text: "x"}))
-	if command != nil {
-		t.Fatal("lookup requested for an open PR")
-	}
 	pr.State = domain.StateClosed
-	model = updated.(Model)
 	model.store.Entities[key] = pr
-	updated, command = model.Update(tea.KeyPressMsg(tea.Key{Code: 'x', Text: "x"}))
+	model.store.SetDescriptions(map[domain.PRKey]string{key: ""})
+	updated, command := model.Update(tea.KeyPressMsg(tea.Key{Code: 'x', Text: "x"}))
 	if command == nil {
 		t.Fatal("no lookup requested for closed PR without ClosedBy")
 	}
@@ -740,13 +766,13 @@ func TestClosedByIsLookedUpOnceWhenPreviewingClosedPR(t *testing.T) {
 	}
 }
 
-func TestTogglingAllStatesLoadsOnlyCurrentTab(t *testing.T) {
+func TestTogglingScopeLoadsOnlyCurrentTab(t *testing.T) {
 	model := testModel()
 	model.refreshing = true
 	updated, command := model.Update(tea.KeyPressMsg(tea.Key{Code: 's', Text: "s"}))
 	got := updated.(Model)
-	if !got.showAllStates[domain.TabMine] || got.showAllStates[domain.TabReview] || got.showAllStates[domain.TabMentions] {
-		t.Fatalf("all states = %v", got.showAllStates)
+	if got.scopes[domain.TabMine] != scopeClosed || got.scopes[domain.TabReview] != scopeOpen || got.scopes[domain.TabMentions] != scopeOpen {
+		t.Fatalf("scopes = %v", got.scopes)
 	}
 	if command == nil || got.refreshQueued {
 		t.Fatalf("command = %v refresh queued = %v", command != nil, got.refreshQueued)
@@ -759,32 +785,32 @@ func TestScopeLoadingShowsSpinnerInsteadOfCounts(t *testing.T) {
 	updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: 's', Text: "s"}))
 	got := updated.(Model)
 	tag := ansi.Strip(got.filterView(120))
-	if !got.spinning || !strings.Contains(tag, "All states |") || strings.Contains(tag, "3/3") {
+	if !got.spinning || !strings.Contains(tag, "Closed |") || strings.Contains(tag, "3/3") {
 		t.Fatalf("spinning = %v tag = %q", got.spinning, tag)
 	}
-	updated, _ = got.Update(scopeLoadedMsg{tab: domain.TabMine, openOnly: true})
+	updated, _ = got.Update(scopeLoadedMsg{tab: domain.TabMine, state: "is:open"})
 	if !updated.(Model).scopeLoading[domain.TabMine] {
 		t.Fatal("stale result cleared loading state")
 	}
-	updated, _ = updated.(Model).Update(scopeLoadedMsg{tab: domain.TabMine, openOnly: false, result: ghapi.TabDiscovery{Total: 0}})
-	if tag := ansi.Strip(updated.(Model).filterView(120)); !strings.Contains(tag, "All states 0/0") {
+	updated, _ = updated.(Model).Update(scopeLoadedMsg{tab: domain.TabMine, state: "is:closed", result: ghapi.TabDiscovery{Total: 0}})
+	if tag := ansi.Strip(updated.(Model).filterView(120)); !strings.Contains(tag, "Closed 0/0") {
 		t.Fatalf("counts not restored: %q", tag)
 	}
 }
 
 func TestScopeResultAppliesOnlyWhenConditionIsCurrent(t *testing.T) {
 	model := testModel()
-	model.showAllStates[domain.TabMine] = true
+	model.scopes[domain.TabMine] = scopeClosed
 	key := domain.PRKey{Host: "github.com", NodeID: "merged"}
 	merged := domain.PullRequest{Key: key, Repository: "acme/api", Number: 7, State: domain.StateMerged, UpdatedAt: time.Now()}
 	discovery := ghapi.TabDiscovery{Items: []domain.PullRequest{merged}, Total: 1}
-	updated, _ := model.Update(scopeLoadedMsg{tab: domain.TabMine, openOnly: true, result: discovery})
+	updated, _ := model.Update(scopeLoadedMsg{tab: domain.TabMine, state: "is:open", result: discovery})
 	if slices.Contains(updated.(Model).store.Tabs[domain.TabMine], key) {
-		t.Fatal("stale open-only result was applied")
+		t.Fatal("stale open result was applied")
 	}
-	updated, _ = updated.(Model).Update(scopeLoadedMsg{tab: domain.TabMine, openOnly: false, result: discovery})
+	updated, _ = updated.(Model).Update(scopeLoadedMsg{tab: domain.TabMine, state: "is:closed", result: discovery})
 	if !slices.Equal(updated.(Model).filtered(domain.TabMine), []domain.PRKey{key}) {
-		t.Fatalf("all-states result not applied: %v", updated.(Model).filtered(domain.TabMine))
+		t.Fatalf("closed result not applied: %v", updated.(Model).filtered(domain.TabMine))
 	}
 }
 
@@ -793,13 +819,13 @@ func TestRefreshDropsResultFetchedWithOutdatedCondition(t *testing.T) {
 	model.client = &ghapi.Client{}
 	model.refreshing = true
 	model.refreshOrder = []domain.Tab{domain.TabMine, domain.TabReview, domain.TabMentions}
-	model.showAllStates[domain.TabMine] = true
+	model.scopes[domain.TabMine] = scopeClosed
 	before := model.store.Tabs[domain.TabMine]
 	key := domain.PRKey{Host: "github.com", NodeID: "review"}
 	review := domain.PullRequest{Key: key, Repository: "acme/api", Number: 8, State: domain.StateOpen, UpdatedAt: time.Now()}
 	discovery := ghapi.TabDiscovery{Items: []domain.PullRequest{review}, Total: 1}
-	updated, _ := model.Update(refreshTabResultMsg{tab: domain.TabMine, openOnly: true, result: discovery})
-	updated, _ = updated.(Model).Update(refreshTabResultMsg{tab: domain.TabReview, openOnly: true, result: discovery})
+	updated, _ := model.Update(refreshTabResultMsg{tab: domain.TabMine, state: "is:open", result: discovery})
+	updated, _ = updated.(Model).Update(refreshTabResultMsg{tab: domain.TabReview, state: "is:open", result: discovery})
 	got := updated.(Model)
 	if !slices.Equal(got.store.Tabs[domain.TabMine], before) {
 		t.Fatal("outdated refresh result overwrote current tab")

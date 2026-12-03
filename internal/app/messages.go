@@ -35,16 +35,22 @@ type readmeLoadedMsg struct {
 type refreshTabResultMsg struct {
 	generation uint64
 	tab        domain.Tab
-	openOnly   bool
+	state      string
 	result     ghapi.TabDiscovery
 	err        error
 }
 
 type scopeLoadedMsg struct {
-	tab      domain.Tab
-	openOnly bool
-	result   ghapi.TabDiscovery
-	err      error
+	tab    domain.Tab
+	state  string
+	result ghapi.TabDiscovery
+	err    error
+}
+
+type dismissedLoadedMsg struct {
+	tab   domain.Tab
+	items []domain.PullRequest
+	err   error
 }
 
 type detailLoadedMsg struct {

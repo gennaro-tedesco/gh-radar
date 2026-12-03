@@ -56,7 +56,7 @@ type Model struct {
 	previewScroll       int
 	previewScrollKey    domain.PRKey
 	previewVisible      bool
-	showAllStates       [domain.TabCount]bool
+	scopes              [domain.TabCount]scope
 	scopeLoading        [domain.TabCount]bool
 	focus               int
 	mode                mode
@@ -113,18 +113,72 @@ func (m Model) tabHasEntries(tab domain.Tab) bool {
 	return len(m.filtered(tab)) > 0
 }
 
-func (m Model) filtered(tab domain.Tab) []domain.PRKey {
-	if m.visible != nil {
-		return m.visible[tab]
+type scope int
+
+const (
+	scopeOpen scope = iota
+	scopeClosed
+	scopeDismissed
+	scopeCount
+)
+
+func (s scope) name() string {
+	switch s {
+	case scopeClosed:
+		return "Closed"
+	case scopeDismissed:
+		return "Dismissed"
+	}
+	return "Open"
+}
+
+func (m Model) queryState(tab domain.Tab) string {
+	if m.scopes[tab] == scopeClosed {
+		return "is:closed"
+	}
+	return "is:open"
+}
+
+func (m Model) dismissedIDs(tab domain.Tab) []string {
+	ids := make([]string, 0, len(m.store.DismissedIn[tab]))
+	for key := range m.store.DismissedIn[tab] {
+		ids = append(ids, key.NodeID)
+	}
+	return ids
+}
+
+func (m Model) scopedKeys(tab domain.Tab) []domain.PRKey {
+	if m.scopes[tab] == scopeDismissed {
+		keys := make([]domain.PRKey, 0, len(m.store.DismissedIn[tab]))
+		for key := range m.store.DismissedIn[tab] {
+			if _, ok := m.store.Entities[key]; ok {
+				keys = append(keys, key)
+			}
+		}
+		slices.SortFunc(keys, func(a, b domain.PRKey) int {
+			return m.store.Entities[b].UpdatedAt.Compare(m.store.Entities[a].UpdatedAt)
+		})
+		return keys
 	}
 	keys := make([]domain.PRKey, 0, len(m.store.Tabs[tab]))
 	cutoff := time.Now().Add(-m.historyWindow())
 	for _, key := range m.store.Tabs[tab] {
 		pr := m.store.Entities[key]
-		if !m.store.Dismissed[key] && !pr.UpdatedAt.Before(cutoff) && (m.showAllStates[tab] || pr.State == domain.StateOpen) {
+		if m.store.DismissedIn[tab][key] || pr.UpdatedAt.Before(cutoff) {
+			continue
+		}
+		if (m.scopes[tab] == scopeOpen) == (pr.State == domain.StateOpen) {
 			keys = append(keys, key)
 		}
 	}
+	return keys
+}
+
+func (m Model) filtered(tab domain.Tab) []domain.PRKey {
+	if m.visible != nil {
+		return m.visible[tab]
+	}
+	keys := m.scopedKeys(tab)
 	term := strings.TrimSpace(m.filters[tab])
 	if term == "" {
 		return append([]domain.PRKey(nil), keys...)
@@ -290,7 +344,7 @@ func (m *Model) beginRefresh() tea.Cmd {
 
 func (m Model) refreshCurrentTab() tea.Cmd {
 	tab := m.refreshOrder[m.refreshIndex]
-	return refreshTab(m.client, m.store.Account.Login, tab, m.historyWindow(), !m.showAllStates[tab], m.generation)
+	return refreshTab(m.client, m.store.Account.Login, tab, m.historyWindow(), m.queryState(tab), m.generation)
 }
 
 const maxHydrated = 50

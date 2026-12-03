@@ -51,21 +51,37 @@ func loadReadme(client *ghapi.Client, repository string) tea.Cmd {
 	}
 }
 
-func refreshTab(client *ghapi.Client, login string, tab domain.Tab, historyWindow time.Duration, openOnly bool, generation uint64) tea.Cmd {
+func refreshTab(client *ghapi.Client, login string, tab domain.Tab, historyWindow time.Duration, state string, generation uint64) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		result, err := client.DiscoverTab(ctx, login, tab, historyWindow, openOnly)
-		return refreshTabResultMsg{generation: generation, tab: tab, openOnly: openOnly, result: result, err: err}
+		result, err := client.DiscoverTab(ctx, login, tab, historyWindow, state)
+		return refreshTabResultMsg{generation: generation, tab: tab, state: state, result: result, err: err}
 	}
 }
 
-func loadScope(client *ghapi.Client, login string, tab domain.Tab, historyWindow time.Duration, openOnly bool) tea.Cmd {
+func loadScope(client *ghapi.Client, login string, tab domain.Tab, historyWindow time.Duration, state string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		result, err := client.DiscoverTab(ctx, login, tab, historyWindow, openOnly)
-		return scopeLoadedMsg{tab: tab, openOnly: openOnly, result: result, err: err}
+		result, err := client.DiscoverTab(ctx, login, tab, historyWindow, state)
+		return scopeLoadedMsg{tab: tab, state: state, result: result, err: err}
+	}
+}
+
+func loadDismissed(client *ghapi.Client, tab domain.Tab, nodeIDs []string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		var items []domain.PullRequest
+		for start := 0; start < len(nodeIDs); start += ghapi.DetailBatchSize {
+			batch, _, err := client.Hydrate(ctx, nodeIDs[start:min(start+ghapi.DetailBatchSize, len(nodeIDs))])
+			if err != nil {
+				return dismissedLoadedMsg{tab: tab, err: err}
+			}
+			items = append(items, batch...)
+		}
+		return dismissedLoadedMsg{tab: tab, items: items}
 	}
 }
 

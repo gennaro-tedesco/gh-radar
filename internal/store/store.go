@@ -7,24 +7,26 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/gennaro-tedesco/gh-radar/internal/domain"
 )
 
 type State struct {
-	Account      domain.Account                      `json:"account"`
-	Entities     map[domain.PRKey]domain.PullRequest `json:"entities"`
-	Tabs         [domain.TabCount][]domain.PRKey     `json:"tabs"`
-	Activities   []domain.Activity                   `json:"activities"`
-	Baseline     bool                                `json:"baseline"`
-	Transition   uint64                              `json:"transition"`
-	LastSuccess  time.Time                           `json:"lastSuccess"`
-	Partial      [domain.TabCount]bool               `json:"partial"`
-	Total        [domain.TabCount]int                `json:"total"`
-	Descriptions map[domain.PRKey]string             `json:"descriptions,omitempty"`
-	Dismissed    map[domain.PRKey]bool               `json:"dismissed,omitempty"`
-	Repositories []domain.Repository                 `json:"repositories,omitempty"`
+	Account      domain.Account                         `json:"account"`
+	Entities     map[domain.PRKey]domain.PullRequest    `json:"entities"`
+	Tabs         [domain.TabCount][]domain.PRKey        `json:"tabs"`
+	Activities   []domain.Activity                      `json:"activities"`
+	Baseline     bool                                   `json:"baseline"`
+	Transition   uint64                                 `json:"transition"`
+	LastSuccess  time.Time                              `json:"lastSuccess"`
+	Partial      [domain.TabCount]bool                  `json:"partial"`
+	Total        [domain.TabCount]int                   `json:"total"`
+	Descriptions map[domain.PRKey]string                `json:"descriptions,omitempty"`
+	Dismissed    map[domain.PRKey]bool                  `json:"dismissed,omitempty"`
+	DismissedIn  [domain.TabCount]map[domain.PRKey]bool `json:"dismissedIn"`
+	Repositories []domain.Repository                    `json:"repositories,omitempty"`
 }
 
 func New(account domain.Account) State {
@@ -75,6 +77,11 @@ func (s *State) Prune() {
 			listed[key] = true
 		}
 	}
+	for _, dismissed := range s.DismissedIn {
+		for key := range dismissed {
+			listed[key] = true
+		}
+	}
 	for key := range s.Entities {
 		if !listed[key] {
 			delete(s.Entities, key)
@@ -85,27 +92,48 @@ func (s *State) Prune() {
 			delete(s.Descriptions, key)
 		}
 	}
-	for key := range s.Dismissed {
-		if !listed[key] {
-			delete(s.Dismissed, key)
-		}
-	}
 }
 
-func (s *State) Dismiss(key domain.PRKey) {
-	if s.Dismissed == nil {
-		s.Dismissed = make(map[domain.PRKey]bool)
+func (s *State) Dismiss(tab domain.Tab, key domain.PRKey) {
+	if s.DismissedIn[tab] == nil {
+		s.DismissedIn[tab] = make(map[domain.PRKey]bool)
 	}
-	s.Dismissed[key] = true
+	s.DismissedIn[tab][key] = true
+}
+
+func (s *State) Undismiss(tab domain.Tab, key domain.PRKey) {
+	delete(s.DismissedIn[tab], key)
+}
+
+func (s *State) MigrateDismissed() {
+	for key := range s.Dismissed {
+		for tab, keys := range s.Tabs {
+			if slices.Contains(keys, key) {
+				s.Dismiss(domain.Tab(tab), key)
+			}
+		}
+	}
+	s.Dismissed = nil
+}
+
+func (s *State) Remember(items []domain.PullRequest) {
+	if s.Entities == nil {
+		s.Entities = make(map[domain.PRKey]domain.PullRequest)
+	}
+	for _, pr := range items {
+		s.Entities[pr.Key] = pr
+	}
 }
 
 func (s *State) restoreOnMention(key domain.PRKey, body string) {
-	if !s.Dismissed[key] || s.Account.Login == "" {
+	if s.Account.Login == "" {
 		return
 	}
 	pattern := `(?i)(^|[^\w-])@` + regexp.QuoteMeta(s.Account.Login) + `($|[^\w-])`
 	if regexp.MustCompile(pattern).MatchString(body) {
-		delete(s.Dismissed, key)
+		for tab := range s.DismissedIn {
+			delete(s.DismissedIn[tab], key)
+		}
 	}
 }
 
