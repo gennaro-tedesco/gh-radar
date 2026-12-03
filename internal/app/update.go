@@ -629,6 +629,7 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.scopes[m.tab] == scopeDismissed {
 			ids := m.dismissedIDs(m.tab)
 			if len(ids) == 0 {
+				m.scopeLoading[m.tab] = false
 				m.status = "No dismissed pull requests"
 				return m, nil
 			}
