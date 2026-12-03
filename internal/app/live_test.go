@@ -72,7 +72,7 @@ func TestLiveCurrentTabReachesRenderedDashboard(t *testing.T) {
 	if len(rendered.filtered(domain.TabMine)) != len(found.Items) {
 		t.Fatalf("window view has %d rows for %d API items updated in window", len(rendered.filtered(domain.TabMine)), len(found.Items))
 	}
-	if expected := fmt.Sprintf("My Pull Requests (%d)", len(found.Items)); !strings.Contains(rendered.tabsView(), expected) {
+	if expected := fmt.Sprintf("my PRs (%d)", len(found.Items)); !strings.Contains(rendered.tabsView(), expected) {
 		t.Fatalf("tab bar does not contain %q", expected)
 	}
 	first := found.Items[0]

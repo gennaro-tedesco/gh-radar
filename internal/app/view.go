@@ -81,6 +81,9 @@ func (m Model) focusLineView(leftWidth, previewWidth, gutterWidth int) string {
 }
 
 func (m Model) tabsView() string {
+	if m.mode == modeRepos || m.mode == modeRepoSearch {
+		return "\n\n"
+	}
 	titles := make([]string, 0, domain.TabCount)
 	for tab := domain.Tab(0); tab < domain.TabCount; tab++ {
 		titles = append(titles, m.tabTitle(tab))
@@ -1035,11 +1038,11 @@ func boolLabel(value bool) string {
 func tabLabel(tab domain.Tab) string {
 	switch tab {
 	case domain.TabMine:
-		return "My Pull Requests"
+		return "my PRs"
 	case domain.TabReview:
-		return "Needs My Review"
+		return "review"
 	case domain.TabMentions:
-		return "Mentions"
+		return "mentions"
 	default:
 		return "Pull Requests"
 	}

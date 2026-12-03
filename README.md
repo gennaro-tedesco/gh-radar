@@ -33,9 +33,9 @@ opens a self-explanatory TUI to browse all that is relevant for you and nothing 
 
 | tab | description |
 | :------------ | :----------------------------------------------- |
-| My PRs | pull requests you have opened |
-| Review requested | pull requests where your review has been requested |
-| Mentions | pull requests where you have been mentioned |
+| my PRs | pull requests you have opened |
+| review | pull requests where your review has been requested |
+| mentions | pull requests where you have been mentioned |
 
 Browse the list to see the repository, branch, PR number and title, approval status, checks and comment counts. Fuzzy search by text or PR number to quickly find what you are after. The preview on the right shows the details of the selected pull request and its activity. Press `enter` to open the PR in your browser.
 

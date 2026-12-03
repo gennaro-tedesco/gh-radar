@@ -93,11 +93,11 @@ func TestDismissedScopeShowsOnlyThisTabsDismissals(t *testing.T) {
 
 func TestTabCountsMatchVisibleLists(t *testing.T) {
 	model := testModel()
-	if !strings.Contains(model.tabsView(), "My Pull Requests (3)") {
+	if !strings.Contains(model.tabsView(), "my PRs (3)") {
 		t.Fatalf("tab does not show visible list count: %q", ansi.Strip(model.tabsView()))
 	}
 	model.filters[domain.TabMine] = "feature/one"
-	if !strings.Contains(model.tabsView(), "My Pull Requests (1)") {
+	if !strings.Contains(model.tabsView(), "my PRs (1)") {
 		t.Fatalf("tab count does not follow filter: %q", ansi.Strip(model.tabsView()))
 	}
 }
@@ -1349,6 +1349,19 @@ func TestRepositoryPanelReplacesPullRequestListWithSameGeometry(t *testing.T) {
 	updated, _ = updated.(Model).Update(readmeLoadedMsg{repository: "me/dots"})
 	if !strings.Contains(ansi.Strip(updated.(Model).withVisibleKeys().dashboardView()), "No README.") {
 		t.Fatal("missing README not reported")
+	}
+}
+
+func TestRepositoryPanelHidesPullRequestTabs(t *testing.T) {
+	normal := ansi.Strip(testModel().withVisibleKeys().dashboardView())
+	view := ansi.Strip(repositoryModel(t).withVisibleKeys().dashboardView())
+	if !strings.Contains(normal, "my PRs") {
+		t.Fatalf("tabs missing from pull request view:\n%s", normal)
+	}
+	for _, title := range []string{"my PRs", "review", "mentions"} {
+		if strings.Contains(view, title) {
+			t.Fatalf("tab %q visible in repository panel:\n%s", title, view)
+		}
 	}
 }
 
