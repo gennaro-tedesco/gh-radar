@@ -51,6 +51,15 @@ func loadReadme(client *ghapi.Client, repository string) tea.Cmd {
 	}
 }
 
+func loadNotifications(client *ghapi.Client) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		values, bodies, err := client.Notifications(ctx)
+		return notificationsLoadedMsg{values: values, bodies: bodies, err: err}
+	}
+}
+
 func refreshTab(client *ghapi.Client, login string, tab domain.Tab, historyWindow time.Duration, state string, generation uint64) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

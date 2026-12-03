@@ -27,62 +27,69 @@ const (
 	modeConfirmAll
 	modeRepos
 	modeRepoSearch
+	modeNotifications
 )
 
 type Model struct {
-	client              *ghapi.Client
-	config              config.Config
-	configPath          string
-	cachePath           string
-	noCache             bool
-	store               store.State
-	organizations       []domain.Organization
-	orgsRequested       bool
-	reposRequested      bool
-	reposLoaded         bool
-	reposErr            error
-	repoFilter          string
-	repoSelected        int
-	readmes             map[string]string
-	tab                 domain.Tab
-	selected            [domain.TabCount]int
-	filters             [domain.TabCount]string
-	groupByRepository   bool
-	pendingG            bool
-	hydrated            map[domain.PRKey]hydrationMark
-	closedByRequested   map[domain.PRKey]bool
-	descriptionRequests map[domain.PRKey]descriptionState
-	previewSection      int
-	previewScroll       int
-	previewScrollKey    domain.PRKey
-	previewVisible      bool
-	scopes              [domain.TabCount]scope
-	scopeLoading        [domain.TabCount]bool
-	focus               int
-	mode                mode
-	settings            *ui.Settings
-	width               int
-	height              int
-	refreshing          bool
-	refreshQueued       bool
-	generation          uint64
-	refreshOrder        []domain.Tab
-	refreshIndex        int
-	refreshBaseline     bool
-	refreshAnySuccess   bool
-	refreshHadError     bool
-	hydrationQueue      [][]string
-	hydrationIndex      int
-	cacheDirty          bool
-	visible             *[domain.TabCount][]domain.PRKey
-	markdown            *markdownCache
-	timerGeneration     uint64
-	status              string
-	snackbar            string
-	snackbarGeneration  uint64
-	lastError           error
-	spinner             spinner.Model
-	spinning            bool
+	client                *ghapi.Client
+	config                config.Config
+	configPath            string
+	cachePath             string
+	noCache               bool
+	store                 store.State
+	organizations         []domain.Organization
+	orgsRequested         bool
+	reposRequested        bool
+	reposLoaded           bool
+	reposErr              error
+	repoFilter            string
+	repoSelected          int
+	notificationIndex     int
+	notifications         []domain.Notification
+	notificationsLoaded   bool
+	notificationsLoading  bool
+	notificationsFetching bool
+	notificationsErr      error
+	readmes               map[string]string
+	tab                   domain.Tab
+	selected              [domain.TabCount]int
+	filters               [domain.TabCount]string
+	groupByRepository     bool
+	pendingG              bool
+	hydrated              map[domain.PRKey]hydrationMark
+	closedByRequested     map[domain.PRKey]bool
+	descriptionRequests   map[domain.PRKey]descriptionState
+	previewSection        int
+	previewScroll         int
+	previewScrollKey      domain.PRKey
+	previewVisible        bool
+	scopes                [domain.TabCount]scope
+	scopeLoading          [domain.TabCount]bool
+	focus                 int
+	mode                  mode
+	settings              *ui.Settings
+	width                 int
+	height                int
+	refreshing            bool
+	refreshQueued         bool
+	generation            uint64
+	refreshOrder          []domain.Tab
+	refreshIndex          int
+	refreshBaseline       bool
+	refreshAnySuccess     bool
+	refreshHadError       bool
+	hydrationQueue        [][]string
+	hydrationIndex        int
+	cacheDirty            bool
+	visible               *[domain.TabCount][]domain.PRKey
+	markdown              *markdownCache
+	timerGeneration       uint64
+	status                string
+	snackbar              string
+	snackbarGeneration    uint64
+	lastError             error
+	spinner               spinner.Model
+	spinning              bool
 }
 
 func New(client *ghapi.Client, value config.Config, configPath string, noCache bool) Model {
@@ -289,6 +296,13 @@ func (m *Model) selectKey(key domain.PRKey) {
 }
 
 func (m Model) selectedPR() (domain.PullRequest, bool) {
+	if m.mode == modeNotifications {
+		if len(m.notifications) == 0 {
+			return domain.PullRequest{}, false
+		}
+		pr := m.notifications[min(m.notificationIndex, len(m.notifications)-1)].PR
+		return pr, pr.Number != 0
+	}
 	keys := m.filtered(m.tab)
 	if len(keys) == 0 {
 		return domain.PullRequest{}, false
@@ -339,7 +353,15 @@ func (m *Model) beginRefresh() tea.Cmd {
 	m.refreshAnySuccess = false
 	m.refreshHadError = false
 	m.status = "Refreshing…"
-	return m.refreshCurrentTab()
+	return tea.Batch(m.refreshCurrentTab(), m.requestNotifications())
+}
+
+func (m *Model) requestNotifications() tea.Cmd {
+	if m.client == nil || m.notificationsFetching {
+		return nil
+	}
+	m.notificationsFetching = true
+	return loadNotifications(m.client)
 }
 
 func (m Model) refreshCurrentTab() tea.Cmd {
@@ -475,7 +497,7 @@ const (
 )
 
 func (m Model) animating() bool {
-	return m.loadingDescriptions() || slices.Contains(m.scopeLoading[:], true)
+	return m.loadingDescriptions() || m.notificationsLoading || slices.Contains(m.scopeLoading[:], true)
 }
 
 func (m Model) loadingDescriptions() bool {

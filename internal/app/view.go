@@ -14,6 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/gennaro-tedesco/gh-radar/internal/domain"
+	ghapi "github.com/gennaro-tedesco/gh-radar/internal/github"
 )
 
 func (m Model) View() tea.View {
@@ -49,9 +50,13 @@ func (m Model) dashboardView() string {
 	footer := m.footerView()
 	leftWidth, previewWidth, gutterWidth, bodyHeight := m.paneSizes()
 	repositories := m.mode == modeRepos || m.mode == modeRepoSearch
+	notifications := m.mode == modeNotifications
 	left := m.leftPaneView(leftWidth, bodyHeight)
 	if repositories {
 		left = m.repositoriesView(leftWidth, bodyHeight)
+	}
+	if notifications {
+		left = m.notificationsView(leftWidth, bodyHeight)
 	}
 	body := left
 	if m.previewVisible {
@@ -59,6 +64,9 @@ func (m Model) dashboardView() string {
 		preview := m.previewView
 		if repositories {
 			preview = m.readmeView
+		}
+		if notifications {
+			preview = m.notificationDetailView
 		}
 		right := fitBlock(preview(m.previewSize()), previewWidth, bodyHeight)
 		body = lipgloss.JoinHorizontal(lipgloss.Top, left, gutter, right)
@@ -81,7 +89,7 @@ func (m Model) focusLineView(leftWidth, previewWidth, gutterWidth int) string {
 }
 
 func (m Model) tabsView() string {
-	if m.mode == modeRepos || m.mode == modeRepoSearch {
+	if m.mode == modeRepos || m.mode == modeRepoSearch || m.mode == modeNotifications {
 		return "\n\n"
 	}
 	titles := make([]string, 0, domain.TabCount)
@@ -169,6 +177,89 @@ func (m Model) repositoriesView(width, height int) string {
 	search := m.searchBox(width, m.repoFilter, "Filter repositories…", m.mode == modeRepoSearch, tag)
 	listHeight := max(1, height-lipgloss.Height(search)-1)
 	return fitBlock(search+"\n\n"+m.repositoryList(values, width, listHeight), width, height)
+}
+
+func (m Model) notificationsView(width, height int) string {
+	tag := fmt.Sprintf(" Notifications %d/%d ", len(m.notifications), ghapi.NotificationLimit)
+	if m.notificationsLoading {
+		tag = fmt.Sprintf(" Notifications %s ", strings.TrimSpace(ansi.Strip(m.spinner.View())))
+	}
+	header := m.searchBox(width, "", "Last notifications", false, tag)
+	switch {
+	case !m.notificationsLoaded && m.notificationsErr != nil:
+		return fitBlock(header+"\n\nNotifications could not be loaded.\n\n"+m.notificationsErr.Error(), width, height)
+	case !m.notificationsLoaded:
+		return fitBlock(header+"\n\nLoading notifications…", width, height)
+	case len(m.notifications) == 0:
+		return fitBlock(header+"\n\nNo notifications yet.", width, height)
+	}
+	selected := min(m.notificationIndex, len(m.notifications)-1)
+	listHeight := max(1, height-lipgloss.Height(header)-1)
+	lines := make([]string, 0, listHeight)
+	for _, index := range listWindow(make([]listRow, len(m.notifications)), selected, listHeight) {
+		value := m.notifications[index]
+		unread := " "
+		if value.Unread {
+			unread = m.unreadDot(notificationKind(value), value.State)
+		}
+		lines = append(lines, m.prRowLines(notificationPR(value), width, index == selected, false, false, unread, nil, "", lipgloss.NewStyle().Foreground(m.activityColor(notificationKind(value), value.State)).Render(notificationLabel(value)))...)
+	}
+	return fitBlock(header+"\n\n"+strings.Join(lines, "\n"), width, height)
+}
+
+func notificationPR(value domain.Notification) domain.PullRequest {
+	pr := value.PR
+	if pr.Number == 0 {
+		pr = domain.PullRequest{Key: value.PR.Key, Repository: value.Repository, Number: value.Number, Title: value.Title, URL: value.URL, State: value.State}
+	}
+	pr.UpdatedAt = value.UpdatedAt
+	return pr
+}
+
+func notificationKind(value domain.Notification) domain.ActivityKind {
+	if value.State != domain.StateOpen {
+		return domain.ActivityLifecycle
+	}
+	switch value.Reason {
+	case "review_requested":
+		return domain.ActivityRequest
+	case "ci_activity":
+		return domain.ActivityCheck
+	}
+	return domain.ActivityComment
+}
+
+func notificationLabel(value domain.Notification) string {
+	switch value.State {
+	case domain.StateMerged:
+		return "merged"
+	case domain.StateClosed:
+		return "closed"
+	}
+	switch value.Reason {
+	case "review_requested":
+		return "review requested"
+	case "mention", "team_mention":
+		return "mentioned"
+	case "comment":
+		return "new comment"
+	case "ci_activity":
+		return "CI activity"
+	case "author":
+		return "activity on your PR"
+	}
+	return strings.ReplaceAll(value.Reason, "_", " ")
+}
+
+func (m Model) notificationDetailView(width, height int) string {
+	if len(m.notifications) == 0 {
+		return " No notifications."
+	}
+	value := m.notifications[min(m.notificationIndex, len(m.notifications)-1)]
+	if value.PR.Number == 0 {
+		return " Pull request no longer available."
+	}
+	return m.pullRequestPreview(value.PR, width, height)
 }
 
 func (m Model) readmeView(width, height int) string {
@@ -290,66 +381,82 @@ func (m Model) listView(height, width int) string {
 			continue
 		}
 		pr := m.store.Entities[rows[row].key]
-		marker := " "
-		if row == selected {
-			marker = "▶"
-		}
 		latest, kinds := m.unreadActivity(pr.Key)
 		unread := " "
 		if latest != "" {
 			unread = m.unreadDot(latest, pr.State)
 		}
-		comments := commentCell(pr.ConversationComments)
-		if kinds[domain.ActivityComment] {
-			comments = lipgloss.NewStyle().Foreground(m.activityColor(domain.ActivityComment, pr.State)).Bold(true).Render(comments)
-		}
-		checkValue := checkCount(pr.Checks)
-		if kinds[domain.ActivityCheck] {
-			checkValue = lipgloss.NewStyle().Foreground(m.activityColor(domain.ActivityCheck, pr.State)).Bold(true).Render(checkValue)
-		}
-		icon := m.stateIcon(pr)
-		commentsStart, checksStart, updatedStart := listColumns(width)
-		treeStyle := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted))
-		top, branch, continuation := "", "", ""
-		if rows[row].grouped {
-			top, branch, continuation = "│  ", "├─ ", "│  "
-			if rows[row].last {
-				branch, continuation = "└─ ", "   "
-			}
-		}
-		prefix := fmt.Sprintf("%s%s%s %s ", marker, treeStyle.Render(branch), unread, icon)
-		number := lipgloss.NewStyle().Foreground(lipgloss.Color("#C084FC")).Bold(true).Render(fmt.Sprintf("#%d", pr.Number))
-		description := number
-		if !rows[row].grouped {
-			description = lipgloss.NewStyle().Foreground(lipgloss.Color("#BFD7FF")).Render(pr.Repository) + " " + number
-		}
+		suffix := ""
 		if m.tab != domain.TabMine {
-			description += " · @" + pr.Author
+			suffix = " · @" + pr.Author
 		}
-		indent := lipgloss.Width(prefix)
-		textWidth := max(4, commentsStart-indent)
-		padding := " " + treeStyle.Render(continuation) + strings.Repeat(" ", indent-1-lipgloss.Width(continuation))
-		topPadding := " " + treeStyle.Render(top) + strings.Repeat(" ", indent-1-lipgloss.Width(top))
-		first := fitLine(topPadding+ansi.Truncate(description, textWidth, "…"), width)
-		title := lipgloss.NewStyle().Foreground(lipgloss.Color("#D1D5DB")).Render(pr.Title)
-		second := fitLine(prefix+ansi.Truncate(title, textWidth, "…"), commentsStart)
-		second += centerCell(comments, checksStart-commentsStart)
-		second += centerCell(m.coloredCheck(pr.Checks)+" "+checkValue, updatedStart-checksStart)
-		second += centerCell(shortAge(time.Since(pr.UpdatedAt)), width-updatedStart)
-		second = fitLine(second, width)
-		branches := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(pr.BaseBranch + " ← " + pr.HeadBranch)
-		third := fitLine(padding+ansi.Truncate(branches, textWidth, "…"), width)
-		if row == selected {
-			first = m.highlightLine(lipgloss.NewStyle().Bold(true).Render(first))
-			second = m.highlightLine(second)
-			third = m.highlightLine(third)
-		}
-		lines = append(lines, first, second, third, fitLine(padding, width))
+		lines = append(lines, m.prRowLines(pr, width, row == selected, rows[row].grouped, rows[row].last, unread, kinds, suffix, "")...)
 	}
 	return strings.Join(lines, "\n")
 }
 
-const prRowHeight = 4
+func (m Model) prRowLines(pr domain.PullRequest, width int, selected, grouped, last bool, unread string, kinds map[domain.ActivityKind]bool, suffix, label string) []string {
+	marker := " "
+	if selected {
+		marker = "▶"
+	}
+	comments := commentCell(pr.ConversationComments)
+	if kinds[domain.ActivityComment] {
+		comments = lipgloss.NewStyle().Foreground(m.activityColor(domain.ActivityComment, pr.State)).Bold(true).Render(comments)
+	}
+	checkValue := checkCount(pr.Checks)
+	if kinds[domain.ActivityCheck] {
+		checkValue = lipgloss.NewStyle().Foreground(m.activityColor(domain.ActivityCheck, pr.State)).Bold(true).Render(checkValue)
+	}
+	icon := m.stateIcon(pr)
+	commentsStart, checksStart, updatedStart := listColumns(width)
+	if label != "" {
+		commentsStart = max(10, width-notificationLabelWidth-1)
+	}
+	treeStyle := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted))
+	top, branch, continuation := "", "", ""
+	if grouped {
+		top, branch, continuation = "│  ", "├─ ", "│  "
+		if last {
+			branch, continuation = "└─ ", "   "
+		}
+	}
+	prefix := fmt.Sprintf("%s%s%s %s ", marker, treeStyle.Render(branch), unread, icon)
+	number := lipgloss.NewStyle().Foreground(lipgloss.Color("#C084FC")).Bold(true).Render(fmt.Sprintf("#%d", pr.Number))
+	description := number
+	if !grouped {
+		description = lipgloss.NewStyle().Foreground(lipgloss.Color("#BFD7FF")).Render(pr.Repository) + " " + number
+	}
+	description += suffix
+	indent := lipgloss.Width(prefix)
+	textWidth := max(4, commentsStart-indent)
+	padding := " " + treeStyle.Render(continuation) + strings.Repeat(" ", indent-1-lipgloss.Width(continuation))
+	topPadding := " " + treeStyle.Render(top) + strings.Repeat(" ", indent-1-lipgloss.Width(top))
+	first := fitLine(topPadding+ansi.Truncate(description, textWidth, "…"), width)
+	title := lipgloss.NewStyle().Foreground(lipgloss.Color("#D1D5DB")).Render(pr.Title)
+	second := fitLine(prefix+ansi.Truncate(title, textWidth, "…"), commentsStart)
+	if label != "" {
+		second += " " + strings.Repeat(" ", max(0, notificationLabelWidth-ansi.StringWidth(label))) + label
+	} else {
+		second += centerCell(comments, checksStart-commentsStart)
+		second += centerCell(m.coloredCheck(pr.Checks)+" "+checkValue, updatedStart-checksStart)
+		second += centerCell(shortAge(time.Since(pr.UpdatedAt)), width-updatedStart)
+	}
+	second = fitLine(second, width)
+	branches := lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(pr.BaseBranch + " ← " + pr.HeadBranch)
+	third := fitLine(padding+ansi.Truncate(branches, textWidth, "…"), width)
+	if selected {
+		first = m.highlightLine(lipgloss.NewStyle().Bold(true).Render(first))
+		second = m.highlightLine(second)
+		third = m.highlightLine(third)
+	}
+	return []string{first, second, third, fitLine(padding, width)}
+}
+
+const (
+	prRowHeight            = 4
+	notificationLabelWidth = 20
+)
 
 func listRowHeight(row listRow) int {
 	if row.header {
@@ -402,6 +509,10 @@ func (m Model) previewView(width, height int) string {
 	if !ok {
 		return "Select a pull request."
 	}
+	return m.pullRequestPreview(pr, width, height)
+}
+
+func (m Model) pullRequestPreview(pr domain.PullRequest, width, height int) string {
 	head, body, available := m.previewLayout(pr, width, height)
 	scroll := min(m.currentPreviewScroll(pr.Key), max(0, len(body)-available))
 	visible := slices.Clone(body[scroll:min(len(body), scroll+available)])
@@ -700,6 +811,9 @@ func (m Model) footerView() string {
 	if m.mode == modeRepos || m.mode == modeRepoSearch {
 		legend = "/ search · enter open in browser · esc close"
 	}
+	if m.mode == modeNotifications {
+		legend = ""
+	}
 	return ansi.Truncate(lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(legend), m.width, "")
 }
 
@@ -808,6 +922,7 @@ func (m Model) keysView() string {
 			{"b", "group PRs by repository"},
 			{"p", "toggle preview"},
 			{"z", "your repositories · Enter opens in browser"},
+			{"n", "last 10 notifications · Enter opens in browser"},
 			{"?", "settings and help"},
 			{"q / Ctrl+c", "quit"},
 		}},

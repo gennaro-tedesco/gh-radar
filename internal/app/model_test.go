@@ -1540,3 +1540,72 @@ func TestSearchRequiresContiguousTermsInAnyOrder(t *testing.T) {
 		t.Fatalf("pull request search did not require every term: %d matches", len(keys))
 	}
 }
+
+func TestNotificationPanelShowsInboxAndTogglesWithN(t *testing.T) {
+	model := testModel().withVisibleKeys()
+	var pr domain.PullRequest
+	for _, value := range model.store.Entities {
+		pr = value
+		break
+	}
+	updated, _ := model.Update(key("n"))
+	model = updated.(Model)
+	if model.mode != modeNotifications {
+		t.Fatal("n did not open the notification panel")
+	}
+	if !strings.Contains(ansi.Strip(model.dashboardView()), "Loading notifications…") || (model.client != nil && !model.animating()) {
+		t.Fatal("loading state not shown")
+	}
+	if strings.Contains(ansi.Strip(model.dashboardView()), "esc close") {
+		t.Fatal("footer legend still shown")
+	}
+	values := []domain.Notification{
+		{ID: "1", Reason: "author", Unread: true, UpdatedAt: time.Now(), Repository: pr.Repository, Number: pr.Number, Title: pr.Title, URL: pr.URL, State: domain.StateMerged, PR: pr},
+		{ID: "2", Reason: "review_requested", UpdatedAt: time.Now(), Repository: "acme/web", Number: 8, Title: "Add page", URL: "https://github.com/acme/web/pull/8", State: domain.StateOpen},
+	}
+	updated, _ = model.Update(notificationsLoadedMsg{values: values})
+	model = updated.(Model)
+	view := ansi.Strip(model.withVisibleKeys().dashboardView())
+	if !strings.Contains(view, "Notifications 2/10") || !strings.Contains(view, fmt.Sprintf("%s #%d", pr.Repository, pr.Number)) || !strings.Contains(view, pr.Title) || !strings.Contains(view, "acme/web #8") || !strings.Contains(view, "review requested") || !strings.Contains(view, "merged") {
+		t.Fatalf("notifications not rendered like pull request rows:\n%s", view)
+	}
+	if !strings.Contains(view, pr.Title) {
+		t.Fatalf("preview does not show the selected notification's pull request:\n%s", view)
+	}
+	_, command := model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	if command == nil {
+		t.Fatal("enter did not open the pull request")
+	}
+	updated, _ = model.Update(key("j"))
+	if updated.(Model).notificationIndex != 1 || !strings.Contains(ansi.Strip(updated.(Model).withVisibleKeys().dashboardView()), "no longer available") {
+		t.Fatal("moving selection did not switch the preview")
+	}
+	updated, _ = model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
+	if updated.(Model).focus != 1 {
+		t.Fatal("tab did not focus the preview")
+	}
+	updated, _ = updated.(Model).Update(key("j"))
+	if updated.(Model).notificationIndex != 0 {
+		t.Fatal("j moved the notification selection while the preview was focused")
+	}
+	updated, command = model.Update(key("q"))
+	if command != nil || updated.(Model).mode != modeNotifications {
+		t.Fatal("q must do nothing in the notification panel")
+	}
+	updated, _ = model.Update(key("n"))
+	if updated.(Model).mode != modeNormal {
+		t.Fatal("n did not close the panel")
+	}
+}
+
+func TestQOnlyQuitsFromPullRequestScreen(t *testing.T) {
+	_, command := testModel().Update(key("q"))
+	if command == nil {
+		t.Fatal("q did not quit from the pull request screen")
+	}
+	model := repositoryModel(t)
+	updated, _ := model.Update(key("q"))
+	if updated.(Model).mode != modeRepos {
+		t.Fatal("q closed the repository panel")
+	}
+}

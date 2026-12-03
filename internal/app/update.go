@@ -63,6 +63,22 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		var command tea.Cmd
 		m.spinner, command = m.spinner.Update(msg)
 		return m, command
+	case notificationsLoadedMsg:
+		m.notificationsFetching, m.notificationsLoading = false, false
+		m.notificationsErr = msg.err
+		if msg.err != nil {
+			return m, nil
+		}
+		m.notifications, m.notificationsLoaded = msg.values, true
+		bodies := make(map[domain.PRKey]string, len(msg.values))
+		for _, value := range msg.values {
+			if body, ok := msg.bodies[value.PR.Key.NodeID]; ok {
+				bodies[value.PR.Key] = body
+			}
+		}
+		m.store.SetDescriptions(bodies)
+		m.notificationIndex = min(m.notificationIndex, max(0, len(m.notifications)-1))
+		return m, nil
 	case descriptionsLoadedMsg:
 		bodies := make(map[domain.PRKey]string, len(msg.bodies))
 		for _, key := range msg.keys {
@@ -346,6 +362,9 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	if m.mode == modeRepoSearch {
 		return m.updateRepoSearch(key)
 	}
+	if m.mode == modeNotifications {
+		return m.updateNotifications(key)
+	}
 	if m.mode == modeConfirmAll {
 		if key.String() == "y" {
 			m.store.AcknowledgeAll()
@@ -516,7 +535,7 @@ func (m Model) updateRepos(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.repoFilter = ""
 			m.repoSelected = 0
 		}
-	case "z", "q":
+	case "z":
 		m.mode = modeNormal
 	case "g":
 		if pendingG {
@@ -535,6 +554,61 @@ func (m Model) updateRepos(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		if repository, ok := m.selectedRepository(); ok {
 			return m, openURL(repository.URL)
+		}
+	}
+	return m, nil
+}
+
+func (m Model) updateNotifications(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	pendingG := m.pendingG
+	m.pendingG = false
+	last := max(0, len(m.notifications)-1)
+	switch key.String() {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "esc", "n":
+		m.mode, m.focus = modeNormal, 0
+	case "tab", "ctrl+n":
+		m.cycleFocus(1)
+	case "shift+tab":
+		m.cycleFocus(-1)
+	case "left", "h":
+		if m.focus == 1 {
+			m.selectPreviewSection(m.previewSection - 1)
+		}
+	case "right", "l":
+		if m.focus == 1 {
+			m.selectPreviewSection(m.previewSection + 1)
+		}
+	case "g":
+		if !pendingG {
+			m.pendingG = true
+		} else if m.focus == 1 {
+			m.jump(false)
+		} else {
+			m.notificationIndex = 0
+		}
+	case "G":
+		if m.focus == 1 {
+			m.jump(true)
+		} else {
+			m.notificationIndex = last
+		}
+	case "up", "k":
+		if m.focus == 1 {
+			m.scrollPreview(-1)
+		} else {
+			m.notificationIndex = max(0, m.notificationIndex-1)
+		}
+	case "down", "j":
+		if m.focus == 1 {
+			m.scrollPreview(1)
+		} else {
+			m.notificationIndex = min(m.notificationIndex+1, last)
+		}
+	case "enter":
+		if m.notificationIndex < len(m.notifications) {
+			return m, openURL(m.notifications[m.notificationIndex].URL)
 		}
 	}
 	return m, nil
@@ -675,6 +749,12 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "z":
 		m.mode = modeRepos
 		return m, m.requestRepositories()
+	case "n":
+		m.mode = modeNotifications
+		m.notificationIndex = 0
+		m.focus = 0
+		m.notificationsLoading = m.client != nil && !m.notificationsLoaded
+		return m, m.requestNotifications()
 	case "A":
 		m.mode = modeConfirmAll
 	case "enter":
@@ -694,6 +774,9 @@ func (m Model) updateMouse(message tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.mode == modeRepos || m.mode == modeRepoSearch {
 		return m.updateRepositoryMouse(message)
+	}
+	if m.mode == modeNotifications {
+		return m, nil
 	}
 	switch message.(type) {
 	case tea.MouseWheelMsg:

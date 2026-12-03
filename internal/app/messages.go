@@ -32,6 +32,12 @@ type readmeLoadedMsg struct {
 	err        error
 }
 
+type notificationsLoadedMsg struct {
+	values []domain.Notification
+	bodies map[string]string
+	err    error
+}
+
 type refreshTabResultMsg struct {
 	generation uint64
 	tab        domain.Tab
