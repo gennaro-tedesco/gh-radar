@@ -753,6 +753,25 @@ func TestTogglingAllStatesLoadsOnlyCurrentTab(t *testing.T) {
 	}
 }
 
+func TestScopeLoadingShowsSpinnerInsteadOfCounts(t *testing.T) {
+	model := testModel()
+	model.spinner = New(nil, config.Default(), "", true).spinner
+	updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: 's', Text: "s"}))
+	got := updated.(Model)
+	tag := ansi.Strip(got.filterView(120))
+	if !got.spinning || !strings.Contains(tag, "All states |") || strings.Contains(tag, "3/3") {
+		t.Fatalf("spinning = %v tag = %q", got.spinning, tag)
+	}
+	updated, _ = got.Update(scopeLoadedMsg{tab: domain.TabMine, openOnly: true})
+	if !updated.(Model).scopeLoading[domain.TabMine] {
+		t.Fatal("stale result cleared loading state")
+	}
+	updated, _ = updated.(Model).Update(scopeLoadedMsg{tab: domain.TabMine, openOnly: false, result: ghapi.TabDiscovery{Total: 0}})
+	if tag := ansi.Strip(updated.(Model).filterView(120)); !strings.Contains(tag, "All states 0/0") {
+		t.Fatalf("counts not restored: %q", tag)
+	}
+}
+
 func TestScopeResultAppliesOnlyWhenConditionIsCurrent(t *testing.T) {
 	model := testModel()
 	model.showAllStates[domain.TabMine] = true

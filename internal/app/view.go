@@ -119,6 +119,9 @@ func (m Model) filterView(width int) string {
 		scope = "All states"
 	}
 	tag := fmt.Sprintf(" %s %d/%d ", scope, len(m.filtered(m.tab)), m.store.Total[m.tab])
+	if m.scopeLoading[m.tab] {
+		tag = fmt.Sprintf(" %s %s ", scope, strings.TrimSpace(ansi.Strip(m.spinner.View())))
+	}
 	return m.searchBox(width, m.filters[m.tab], "Filter pull requests…", m.mode == modeSearch, tag)
 }
 

@@ -3,6 +3,7 @@
 package app
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,6 +57,7 @@ type Model struct {
 	previewScrollKey    domain.PRKey
 	previewVisible      bool
 	showAllStates       [domain.TabCount]bool
+	scopeLoading        [domain.TabCount]bool
 	focus               int
 	mode                mode
 	settings            *ui.Settings
@@ -88,7 +90,7 @@ func New(client *ghapi.Client, value config.Config, configPath string, noCache b
 		client: client, config: value, configPath: configPath, noCache: noCache,
 		previewVisible: value.ShowPreview, groupByRepository: value.GroupByRepository,
 		width: 100, height: 30, status: "Loading identity…", markdown: &markdownCache{},
-		spinner: spinner.New(spinner.WithSpinner(spinner.Dot), spinner.WithStyle(lipgloss.NewStyle().Foreground(themeColor(palettes[value.Theme].Accent)))),
+		spinner: spinner.New(spinner.WithSpinner(spinner.Line), spinner.WithStyle(lipgloss.NewStyle().Foreground(themeColor(palettes[value.Theme].Accent)))),
 	}
 }
 
@@ -417,6 +419,10 @@ const (
 	descriptionPending descriptionState = iota + 1
 	descriptionFailed
 )
+
+func (m Model) animating() bool {
+	return m.loadingDescriptions() || slices.Contains(m.scopeLoading[:], true)
+}
 
 func (m Model) loadingDescriptions() bool {
 	for _, state := range m.descriptionRequests {

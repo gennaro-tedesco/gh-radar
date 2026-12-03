@@ -24,7 +24,7 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	model := next.(Model)
 	pr, selected := model.selectedPR()
 	commands := []tea.Cmd{command, model.requestClosedBy(pr, selected), model.requestSelectedDescription(pr, selected), model.requestSelectedReadme(), model.flushCache()}
-	if model.loadingDescriptions() && !model.spinning {
+	if model.animating() && !model.spinning {
 		model.spinning = true
 		commands = append(commands, model.spinner.Tick)
 	}
@@ -56,7 +56,7 @@ func (m *Model) requestClosedBy(pr domain.PullRequest, ok bool) tea.Cmd {
 func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := message.(type) {
 	case spinner.TickMsg:
-		if !m.loadingDescriptions() {
+		if !m.animating() {
 			m.spinning = false
 			return m, nil
 		}
@@ -235,6 +235,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.openOnly == m.showAllStates[msg.tab] {
 			return m, nil
 		}
+		m.scopeLoading[msg.tab] = false
 		if msg.err != nil {
 			m.lastError = msg.err
 			m.status = fmt.Sprintf("%s failed", msg.tab)
@@ -583,6 +584,7 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.status = fmt.Sprintf("Loading %s…", m.tab)
+		m.scopeLoading[m.tab] = true
 		return m, loadScope(m.client, m.store.Account.Login, m.tab, m.historyWindow(), !m.showAllStates[m.tab])
 	case "?":
 		m.mode = modeSettings
