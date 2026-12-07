@@ -1047,7 +1047,7 @@ func (m Model) stateIcon(pr domain.PullRequest) string {
 		icon, color = "", lipgloss.Color("#F85149")
 	} else if pr.Draft {
 		icon = "◌"
-	} else if pr.ReviewDecision == domain.ReviewApproved {
+	} else if pr.Approved() {
 		icon, color = "", lipgloss.Color("#3FB950")
 	} else if pr.ReviewDecision == domain.ReviewChangesRequested {
 		icon, color = "", lipgloss.Color("#D29922")
@@ -1077,7 +1077,7 @@ func (m Model) stateColor(pr domain.PullRequest) color.Color {
 	if pr.Draft {
 		return themeColor(m.palette().Muted)
 	}
-	if pr.ReviewDecision == domain.ReviewApproved {
+	if pr.Approved() {
 		return themeColor(m.palette().Success)
 	}
 	if pr.ReviewDecision == domain.ReviewChangesRequested {

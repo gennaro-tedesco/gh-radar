@@ -19,7 +19,6 @@ const (
 type ReviewDecision string
 
 const (
-	ReviewApproved         ReviewDecision = "APPROVED"
 	ReviewChangesRequested ReviewDecision = "CHANGES_REQUESTED"
 	ReviewRequired         ReviewDecision = "REVIEW_REQUIRED"
 )
@@ -136,12 +135,29 @@ func (p PullRequest) StatusLabel() string {
 	if p.Draft {
 		return "Draft"
 	}
-	switch p.ReviewDecision {
-	case ReviewApproved:
+	if p.Approved() {
 		return "Open · Approved"
-	case ReviewChangesRequested:
-		return "Open · Changes requested"
-	default:
-		return "Open"
 	}
+	if p.ReviewDecision == ReviewChangesRequested {
+		return "Open · Changes requested"
+	}
+	return "Open"
+}
+
+func (p PullRequest) Approved() bool {
+	latest := make(map[string]ReviewSnapshot, len(p.ReviewSnapshots))
+	for _, review := range p.ReviewSnapshots {
+		if review.State != "APPROVED" && review.State != "CHANGES_REQUESTED" && review.State != "DISMISSED" {
+			continue
+		}
+		if current, exists := latest[review.Actor]; !exists || !review.SubmittedAt.Before(current.SubmittedAt) {
+			latest[review.Actor] = review
+		}
+	}
+	for _, review := range latest {
+		if review.State == "APPROVED" {
+			return true
+		}
+	}
+	return false
 }

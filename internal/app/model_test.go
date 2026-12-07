@@ -154,6 +154,26 @@ func TestIconModeChangesRenderedLifecycleGlyph(t *testing.T) {
 	}
 }
 
+func TestApprovalColorsIconAndBadgeConsistently(t *testing.T) {
+	model := testModel()
+	now := time.Now()
+	approved := domain.PullRequest{State: domain.StateOpen, ReviewSnapshots: []domain.ReviewSnapshot{{Actor: "a", State: "APPROVED", SubmittedAt: now}}}
+	plain := domain.PullRequest{State: domain.StateOpen}
+	if model.stateIcon(approved) == model.stateIcon(plain) {
+		t.Fatalf("approved icon matches unapproved icon")
+	}
+	if model.stateColor(approved) != themeColor(model.palette().Success) {
+		t.Fatalf("approved badge is not success colored")
+	}
+	if model.stateColor(plain) == themeColor(model.palette().Success) {
+		t.Fatalf("unapproved badge is success colored")
+	}
+	approved.ReviewSnapshots = append(approved.ReviewSnapshots, domain.ReviewSnapshot{Actor: "a", State: "CHANGES_REQUESTED", SubmittedAt: now.Add(time.Minute)})
+	if model.stateColor(approved) == themeColor(model.palette().Success) || approved.StatusLabel() == "Open · Approved" {
+		t.Fatalf("withdrawn approval still shown as approved")
+	}
+}
+
 func TestListColumnsAreAbsoluteAndLeaveDescriptionSpace(t *testing.T) {
 	comments, checks, updated := listColumns(100)
 	if comments != 79 || checks != 86 || updated != 93 {
