@@ -328,6 +328,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.config = msg.value
 		m.previewVisible = msg.value.ShowPreview
 		m.groupByRepository = msg.value.GroupByRepository
+		m.excludes, _ = config.CompileExclude(msg.value.ExcludePattern)
 		m.timerGeneration++
 		m.status = "Settings saved"
 		return m, tea.Batch(schedule(m.interval(), m.timerGeneration), m.beginRefresh())
@@ -383,6 +384,9 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) updateSettings(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.settings.Editing {
+		return m.updateExcludeInput(key)
+	}
 	pendingG := m.pendingG
 	m.pendingG = false
 	switch key.String() {
@@ -396,7 +400,7 @@ func (m Model) updateSettings(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	case "G":
 		if m.settings.Tab == 0 {
-			m.settings.Cursor = 5
+			m.settings.Cursor = 6
 		} else {
 			m.scrollSettings(1 << 30)
 		}
@@ -417,7 +421,7 @@ func (m Model) updateSettings(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	case "down", "j":
 		if m.settings.Tab == 0 {
-			m.settings.Cursor = min(5, m.settings.Cursor+1)
+			m.settings.Cursor = min(6, m.settings.Cursor+1)
 		} else {
 			m.scrollSettings(1)
 		}
@@ -446,11 +450,43 @@ func (m Model) updateSettings(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.settings.Theme = nextTheme(m.settings.Theme, key.String() == "shift+tab")
 		case 5:
 			m.settings.Grouped = !m.settings.Grouped
+		case 6:
+			if m.settings.Exclude != "" {
+				m.settings.LastExclude, m.settings.Exclude = m.settings.Exclude, ""
+			} else {
+				m.settings.Editing, m.settings.Input, m.settings.InputErr = true, m.settings.LastExclude, ""
+			}
 		}
 	case "enter", "s":
 		value := m.settings.Config(m.config)
 		m.mode, m.settings = modeNormal, nil
 		return m, saveConfiguration(m.configPath, value)
+	}
+	return m, nil
+}
+
+func (m Model) updateExcludeInput(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch key.String() {
+	case "esc":
+		m.settings.Editing, m.settings.InputErr = false, ""
+	case "enter":
+		value := strings.TrimSpace(m.settings.Input)
+		if _, err := config.CompileExclude(value); err != nil {
+			m.settings.InputErr = err.Error()
+			return m, nil
+		}
+		m.settings.Exclude, m.settings.Editing, m.settings.InputErr = value, false, ""
+	case "backspace":
+		value := []rune(m.settings.Input)
+		if len(value) > 0 {
+			m.settings.Input = string(value[:len(value)-1])
+		}
+		m.settings.InputErr = ""
+	default:
+		if key.Key().Text != "" {
+			m.settings.Input += key.Key().Text
+			m.settings.InputErr = ""
+		}
 	}
 	return m, nil
 }

@@ -720,7 +720,7 @@ func TestGGAndGJumpToTopAndBottom(t *testing.T) {
 	model.mode = modeSettings
 	model.settings = ui.NewSettings(model.config, model.width, model.height)
 	updated, _ = model.Update(shiftG)
-	if updated.(Model).settings.Cursor != 5 {
+	if updated.(Model).settings.Cursor != 6 {
 		t.Fatal("G did not move settings cursor to bottom")
 	}
 	updated, _ = updated.(Model).Update(g)
@@ -1659,5 +1659,56 @@ func TestQOnlyQuitsFromPullRequestScreen(t *testing.T) {
 	updated, _ := model.Update(key("q"))
 	if updated.(Model).mode != modeRepos {
 		t.Fatal("q closed the repository panel")
+	}
+}
+
+func TestExcludePatternFiltersRepositories(t *testing.T) {
+	model := testModel()
+	model.mode, model.settings = modeSettings, ui.NewSettings(model.config, 0, 0)
+	model.settings.Cursor = 6
+	updated, _ := model.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
+	got := updated.(Model)
+	if !got.settings.Editing {
+		t.Fatal("tab on exclude must open the input")
+	}
+	for _, text := range []string{"[", "x"} {
+		updated, _ = got.updateSettings(key(text))
+		got = updated.(Model)
+	}
+	updated, _ = got.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	got = updated.(Model)
+	if !got.settings.Editing || got.settings.InputErr == "" {
+		t.Fatal("invalid regex must keep the input open with an error")
+	}
+	got.settings.Input = "^other/, web$"
+	updated, _ = got.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	got = updated.(Model)
+	if got.settings.Editing || got.settings.Exclude != "^other/, web$" {
+		t.Fatalf("pattern not applied: %#v", got.settings)
+	}
+	value := got.settings.Config(got.config)
+	got.excludes, _ = config.CompileExclude(value.ExcludePattern)
+	keys := got.filtered(domain.TabMine)
+	if len(keys) != 1 || got.store.Entities[keys[0]].Repository != "acme/api" {
+		t.Fatalf("excluded repositories still visible: %v", keys)
+	}
+	got.notifications = []domain.Notification{{Repository: "other/api", Title: "x"}, {Repository: "acme/api", Title: "y"}}
+	if values := got.filteredNotifications(); len(values) != 1 || values[0].Repository != "acme/api" {
+		t.Fatalf("notifications not filtered: %v", values)
+	}
+	got.settings.Cursor = 6
+	updated, _ = got.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
+	got = updated.(Model)
+	if got.settings.Exclude != "" || got.settings.Editing {
+		t.Fatalf("tab on a set pattern must switch to None: %#v", got.settings)
+	}
+	updated, _ = got.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
+	got = updated.(Model)
+	if !got.settings.Editing || got.settings.Input != "^other/, web$" {
+		t.Fatalf("tab on None must reopen the prompt with the last pattern: %#v", got.settings)
+	}
+	updated, _ = got.updateSettings(tea.KeyPressMsg(tea.Key{Code: tea.KeyEscape}))
+	if updated.(Model).settings.Exclude != "" {
+		t.Fatal("esc must leave it as None")
 	}
 }

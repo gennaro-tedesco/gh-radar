@@ -70,6 +70,24 @@ func TestInvalidConfigIsNotSilentlyReplaced(t *testing.T) {
 	}
 }
 
+func TestCompileExclude(t *testing.T) {
+	got, err := CompileExclude("loanlink-api, ^[a-z],$asd,")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].String() != "loanlink-api" || got[1].String() != "^[a-z]" || got[2].String() != "$asd" {
+		t.Fatalf("got %v", got)
+	}
+	if got, err := CompileExclude(""); err != nil || len(got) != 0 {
+		t.Fatalf("empty pattern: %v %v", got, err)
+	}
+	value := Default()
+	value.ExcludePattern = "ok,[bad"
+	if err := value.Validate(); err == nil {
+		t.Fatal("expected invalid regex error")
+	}
+}
+
 func TestRefreshMinimum(t *testing.T) {
 	value := Default()
 	value.RefreshInterval = "14s"
