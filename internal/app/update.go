@@ -365,6 +365,9 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	if m.mode == modeNotifications {
 		return m.updateNotifications(key)
 	}
+	if m.mode == modeNotificationSearch {
+		return m.updateNotificationSearch(key)
+	}
 	if m.mode == modeConfirmAll {
 		if key.String() == "y" {
 			m.store.AcknowledgeAll()
@@ -562,12 +565,22 @@ func (m Model) updateRepos(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 func (m Model) updateNotifications(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	pendingG := m.pendingG
 	m.pendingG = false
-	last := max(0, len(m.notifications)-1)
+	values := m.filteredNotifications()
+	last := max(0, len(values)-1)
 	switch key.String() {
 	case "ctrl+c":
 		return m, tea.Quit
-	case "esc", "n":
+	case "esc":
+		if m.notificationFilter == "" {
+			m.mode, m.focus = modeNormal, 0
+		} else {
+			m.notificationFilter = ""
+			m.notificationIndex = 0
+		}
+	case "n":
 		m.mode, m.focus = modeNormal, 0
+	case "/":
+		m.mode, m.focus = modeNotificationSearch, 0
 	case "tab", "ctrl+n":
 		m.cycleFocus(1)
 	case "shift+tab":
@@ -607,8 +620,31 @@ func (m Model) updateNotifications(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.notificationIndex = min(m.notificationIndex+1, last)
 		}
 	case "enter":
-		if m.notificationIndex < len(m.notifications) {
-			return m, openURL(m.notifications[m.notificationIndex].URL)
+		if m.notificationIndex < len(values) {
+			return m, openURL(values[m.notificationIndex].URL)
+		}
+	}
+	return m, nil
+}
+
+func (m Model) updateNotificationSearch(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch key.String() {
+	case "esc":
+		m.notificationFilter = ""
+		m.notificationIndex = 0
+		m.mode = modeNotifications
+	case "enter", "down":
+		m.mode = modeNotifications
+	case "backspace":
+		value := []rune(m.notificationFilter)
+		if len(value) > 0 {
+			m.notificationFilter = string(value[:len(value)-1])
+			m.notificationIndex = 0
+		}
+	default:
+		if key.Key().Text != "" {
+			m.notificationFilter += key.Key().Text
+			m.notificationIndex = 0
 		}
 	}
 	return m, nil
@@ -775,7 +811,7 @@ func (m Model) updateMouse(message tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if m.mode == modeRepos || m.mode == modeRepoSearch {
 		return m.updateRepositoryMouse(message)
 	}
-	if m.mode == modeNotifications {
+	if m.mode == modeNotifications || m.mode == modeNotificationSearch {
 		return m, nil
 	}
 	switch message.(type) {
@@ -885,7 +921,7 @@ func (m *Model) selectRepositoryAt(x, y int) {
 	if x >= leftWidth || !m.reposLoaded || len(values) == 0 {
 		return
 	}
-	searchHeight := lipgloss.Height(m.searchBox(leftWidth, "", "", false, ""))
+	searchHeight := lipgloss.Height(m.searchBox(leftWidth, "", "", false, "", "⌕ "))
 	listTop := lipgloss.Height(m.tabsView()) - 1 + searchHeight + 1
 	height := max(1, bodyHeight-searchHeight-1)
 	rows := repositoryRows(values)

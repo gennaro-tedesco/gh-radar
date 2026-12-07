@@ -1586,7 +1586,7 @@ func TestNotificationPanelShowsInboxAndTogglesWithN(t *testing.T) {
 	updated, _ = model.Update(notificationsLoadedMsg{values: values})
 	model = updated.(Model)
 	view := ansi.Strip(model.withVisibleKeys().dashboardView())
-	if !strings.Contains(view, "Notifications 2/10") || !strings.Contains(view, fmt.Sprintf("%s #%d", pr.Repository, pr.Number)) || !strings.Contains(view, pr.Title) || !strings.Contains(view, "acme/web #8") || !strings.Contains(view, "review requested") || !strings.Contains(view, "merged") {
+	if !strings.Contains(view, "Notifications 2/20") || !strings.Contains(view, fmt.Sprintf("%s #%d", pr.Repository, pr.Number)) || !strings.Contains(view, pr.Title) || !strings.Contains(view, "acme/web #8") || !strings.Contains(view, "review requested") || !strings.Contains(view, "merged") {
 		t.Fatalf("notifications not rendered like pull request rows:\n%s", view)
 	}
 	if !strings.Contains(view, pr.Title) {
@@ -1615,6 +1615,38 @@ func TestNotificationPanelShowsInboxAndTogglesWithN(t *testing.T) {
 	updated, _ = model.Update(key("n"))
 	if updated.(Model).mode != modeNormal {
 		t.Fatal("n did not close the panel")
+	}
+}
+
+func TestNotificationFilterNarrowsListAndEscClears(t *testing.T) {
+	model := testModel().withVisibleKeys()
+	model.mode = modeNotifications
+	model.notificationsLoaded = true
+	model.notifications = []domain.Notification{
+		{ID: "1", Repository: "acme/api", Number: 42, Title: "Fix login", URL: "https://github.com/acme/api/pull/42", State: domain.StateOpen},
+		{ID: "2", Repository: "acme/web", Number: 8, Title: "Add page", URL: "https://github.com/acme/web/pull/8", State: domain.StateOpen},
+	}
+	updated, _ := model.Update(key("/"))
+	model = updated.(Model)
+	if model.mode != modeNotificationSearch {
+		t.Fatal("/ did not open notification search")
+	}
+	for _, character := range "web" {
+		updated, _ = model.Update(key(string(character)))
+		model = updated.(Model)
+	}
+	if values := model.filteredNotifications(); len(values) != 1 || values[0].ID != "2" {
+		t.Fatalf("filter did not narrow notifications: %d", len(values))
+	}
+	updated, _ = model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	model = updated.(Model)
+	if model.mode != modeNotifications || model.notificationFilter != "web" {
+		t.Fatal("enter did not keep the filter and return to the list")
+	}
+	updated, _ = model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEscape}))
+	model = updated.(Model)
+	if model.mode != modeNotifications || model.notificationFilter != "" || len(model.filteredNotifications()) != 2 {
+		t.Fatal("esc did not clear the filter first")
 	}
 }
 

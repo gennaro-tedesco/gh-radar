@@ -50,7 +50,7 @@ func (m Model) dashboardView() string {
 	footer := m.footerView()
 	leftWidth, previewWidth, gutterWidth, bodyHeight := m.paneSizes()
 	repositories := m.mode == modeRepos || m.mode == modeRepoSearch
-	notifications := m.mode == modeNotifications
+	notifications := m.mode == modeNotifications || m.mode == modeNotificationSearch
 	left := m.leftPaneView(leftWidth, bodyHeight)
 	if repositories {
 		left = m.repositoriesView(leftWidth, bodyHeight)
@@ -89,7 +89,7 @@ func (m Model) focusLineView(leftWidth, previewWidth, gutterWidth int) string {
 }
 
 func (m Model) tabsView() string {
-	if m.mode == modeRepos || m.mode == modeRepoSearch || m.mode == modeNotifications {
+	if m.mode == modeRepos || m.mode == modeRepoSearch || m.mode == modeNotifications || m.mode == modeNotificationSearch {
 		return "\n\n"
 	}
 	titles := make([]string, 0, domain.TabCount)
@@ -142,10 +142,10 @@ func (m Model) filterView(width int) string {
 	if m.scopeLoading[m.tab] {
 		tag = fmt.Sprintf(" %s %s ", scope, strings.TrimSpace(ansi.Strip(m.spinner.View())))
 	}
-	return m.searchBox(width, m.filters[m.tab], "Filter pull requests…", m.mode == modeSearch, tag)
+	return m.searchBox(width, m.filters[m.tab], "Filter pull requests…", m.mode == modeSearch, tag, "⌕ ")
 }
 
-func (m Model) searchBox(width int, value, placeholder string, active bool, label string) string {
+func (m Model) searchBox(width int, value, placeholder string, active bool, label, icon string) string {
 	if value == "" && !active {
 		value = placeholder
 	}
@@ -162,7 +162,7 @@ func (m Model) searchBox(width int, value, placeholder string, active bool, labe
 		Background(lipgloss.Color("#30364A")).
 		Bold(true).
 		Render(label)
-	text := "⌕ " + ansi.Truncate(value, max(1, inner-lipgloss.Width(tag)-3), "…")
+	text := icon + ansi.Truncate(value, max(1, inner-lipgloss.Width(tag)-3), "…")
 	top := lipgloss.NewStyle().Foreground(border).Render("╭" + strings.Repeat("─", inner+2) + "╮")
 	middleText := text + strings.Repeat(" ", max(1, inner-lipgloss.Width(text)-lipgloss.Width(tag))) + tag
 	middle := lipgloss.NewStyle().Foreground(border).Render("│") + " " + fitLine(middleText, inner) + " " +
@@ -174,17 +174,18 @@ func (m Model) searchBox(width int, value, placeholder string, active bool, labe
 func (m Model) repositoriesView(width, height int) string {
 	values := m.filteredRepositories()
 	tag := fmt.Sprintf(" Repositories %d/%d ", len(values), len(m.store.Repositories))
-	search := m.searchBox(width, m.repoFilter, "Filter repositories…", m.mode == modeRepoSearch, tag)
+	search := m.searchBox(width, m.repoFilter, "Filter repositories…", m.mode == modeRepoSearch, tag, "⌕ ")
 	listHeight := max(1, height-lipgloss.Height(search)-1)
 	return fitBlock(search+"\n\n"+m.repositoryList(values, width, listHeight), width, height)
 }
 
 func (m Model) notificationsView(width, height int) string {
-	tag := fmt.Sprintf(" Notifications %d/%d ", len(m.notifications), ghapi.NotificationLimit)
+	values := m.filteredNotifications()
+	tag := fmt.Sprintf(" Notifications %d/%d ", len(values), ghapi.NotificationLimit)
 	if m.notificationsLoading {
 		tag = fmt.Sprintf(" Notifications %s ", strings.TrimSpace(ansi.Strip(m.spinner.View())))
 	}
-	header := m.searchBox(width, "", "Last notifications", false, tag)
+	header := m.searchBox(width, m.notificationFilter, "Filter notifications…", m.mode == modeNotificationSearch, tag, "⌕ ")
 	switch {
 	case !m.notificationsLoaded && m.notificationsErr != nil:
 		return fitBlock(header+"\n\nNotifications could not be loaded.\n\n"+m.notificationsErr.Error(), width, height)
@@ -192,12 +193,14 @@ func (m Model) notificationsView(width, height int) string {
 		return fitBlock(header+"\n\nLoading notifications…", width, height)
 	case len(m.notifications) == 0:
 		return fitBlock(header+"\n\nNo notifications yet.", width, height)
+	case len(values) == 0:
+		return fitBlock(header+"\n\nNo matching notifications.", width, height)
 	}
-	selected := min(m.notificationIndex, len(m.notifications)-1)
+	selected := min(m.notificationIndex, len(values)-1)
 	listHeight := max(1, height-lipgloss.Height(header)-1)
 	lines := make([]string, 0, listHeight)
-	for _, index := range listWindow(make([]listRow, len(m.notifications)), selected, listHeight) {
-		value := m.notifications[index]
+	for _, index := range listWindow(make([]listRow, len(values)), selected, listHeight) {
+		value := values[index]
 		unread := " "
 		if value.Unread {
 			unread = m.unreadDot(notificationKind(value), value.State)
@@ -252,10 +255,11 @@ func notificationLabel(value domain.Notification) string {
 }
 
 func (m Model) notificationDetailView(width, height int) string {
-	if len(m.notifications) == 0 {
+	values := m.filteredNotifications()
+	if len(values) == 0 {
 		return " No notifications."
 	}
-	value := m.notifications[min(m.notificationIndex, len(m.notifications)-1)]
+	value := values[min(m.notificationIndex, len(values)-1)]
 	if value.PR.Number == 0 {
 		return " Pull request no longer available."
 	}
@@ -815,7 +819,7 @@ func (m Model) footerView() string {
 	if m.mode == modeRepos || m.mode == modeRepoSearch {
 		legend = "/ search · enter open in browser · esc close"
 	}
-	if m.mode == modeNotifications {
+	if m.mode == modeNotifications || m.mode == modeNotificationSearch {
 		legend = ""
 	}
 	return ansi.Truncate(lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render(legend), m.width, "")
@@ -926,7 +930,7 @@ func (m Model) keysView() string {
 			{"b", "group PRs by repository"},
 			{"p", "toggle preview"},
 			{"z", "your repositories · Enter opens in browser"},
-			{"n", "last 10 notifications · Enter opens in browser"},
+			{"n", "last 20 notifications · / filters · Enter opens in browser"},
 			{"?", "settings and help"},
 			{"q / Ctrl+c", "quit"},
 		}},

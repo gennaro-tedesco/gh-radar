@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -15,7 +16,7 @@ import (
 	"github.com/gennaro-tedesco/gh-radar/internal/domain"
 )
 
-const NotificationLimit = 10
+const NotificationLimit = 20
 
 type notificationDTO struct {
 	ID        string    `json:"id"`
@@ -43,6 +44,7 @@ func (c *Client) Notifications(ctx context.Context) ([]domain.Notification, map[
 	if err := c.rest.DoWithContext(ctx, http.MethodGet, "notifications?all=true&per_page=50", nil, &values); err != nil {
 		return nil, nil, authHint(c.host, err)
 	}
+	sort.SliceStable(values, func(i, j int) bool { return values[i].UpdatedAt.After(values[j].UpdatedAt) })
 	targets := make([]notificationTarget, 0, NotificationLimit)
 	for _, value := range values {
 		if value.Subject.Type != "PullRequest" {

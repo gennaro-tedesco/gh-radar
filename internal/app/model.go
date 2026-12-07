@@ -28,6 +28,7 @@ const (
 	modeRepos
 	modeRepoSearch
 	modeNotifications
+	modeNotificationSearch
 )
 
 type Model struct {
@@ -45,6 +46,7 @@ type Model struct {
 	repoFilter            string
 	repoSelected          int
 	notificationIndex     int
+	notificationFilter    string
 	notifications         []domain.Notification
 	notificationsLoaded   bool
 	notificationsLoading  bool
@@ -296,11 +298,12 @@ func (m *Model) selectKey(key domain.PRKey) {
 }
 
 func (m Model) selectedPR() (domain.PullRequest, bool) {
-	if m.mode == modeNotifications {
-		if len(m.notifications) == 0 {
+	if m.mode == modeNotifications || m.mode == modeNotificationSearch {
+		values := m.filteredNotifications()
+		if len(values) == 0 {
 			return domain.PullRequest{}, false
 		}
-		pr := m.notifications[min(m.notificationIndex, len(m.notifications)-1)].PR
+		pr := values[min(m.notificationIndex, len(values)-1)].PR
 		return pr, pr.Number != 0
 	}
 	keys := m.filtered(m.tab)
@@ -458,6 +461,20 @@ func (m Model) filteredRepositories() []domain.Repository {
 	for _, repository := range m.store.Repositories {
 		if matchesTerms(strings.TrimPrefix(repository.FullName, repository.Owner+"/"), term) {
 			result = append(result, repository)
+		}
+	}
+	return result
+}
+
+func (m Model) filteredNotifications() []domain.Notification {
+	term := strings.TrimSpace(m.notificationFilter)
+	if term == "" {
+		return m.notifications
+	}
+	result := make([]domain.Notification, 0, len(m.notifications))
+	for _, value := range m.notifications {
+		if matchesTerms(value.Repository+" "+value.Title+" #"+strconv.Itoa(value.Number), term) {
+			result = append(result, value)
 		}
 	}
 	return result
