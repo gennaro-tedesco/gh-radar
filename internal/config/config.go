@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -21,6 +23,7 @@ type Config struct {
 	Theme             string `json:"theme"`
 	ShowPreview       bool   `json:"showPreview"`
 	GroupByRepository bool   `json:"groupByRepository"`
+	ExcludePattern    string `json:"excludePattern"`
 }
 
 func Default() Config {
@@ -49,7 +52,26 @@ func (c Config) Validate() error {
 	if !ValidTheme(c.Theme) {
 		return fmt.Errorf("unknown theme %q", c.Theme)
 	}
+	if _, err := CompileExclude(c.ExcludePattern); err != nil {
+		return err
+	}
 	return nil
+}
+
+func CompileExclude(pattern string) ([]*regexp.Regexp, error) {
+	var result []*regexp.Regexp
+	for _, part := range strings.Split(pattern, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		expression, err := regexp.Compile(part)
+		if err != nil {
+			return nil, fmt.Errorf("invalid exclude pattern %q: %w", part, err)
+		}
+		result = append(result, expression)
+	}
+	return result, nil
 }
 
 var ThemeNames = []string{

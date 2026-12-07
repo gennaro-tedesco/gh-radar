@@ -3,6 +3,7 @@
 package app
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,6 +58,7 @@ type Model struct {
 	selected              [domain.TabCount]int
 	filters               [domain.TabCount]string
 	groupByRepository     bool
+	excludes              []*regexp.Regexp
 	pendingG              bool
 	hydrated              map[domain.PRKey]hydrationMark
 	closedByRequested     map[domain.PRKey]bool
@@ -95,8 +97,9 @@ type Model struct {
 }
 
 func New(client *ghapi.Client, value config.Config, configPath string, noCache bool) Model {
+	excludes, _ := config.CompileExclude(value.ExcludePattern)
 	return Model{
-		client: client, config: value, configPath: configPath, noCache: noCache,
+		client: client, config: value, configPath: configPath, noCache: noCache, excludes: excludes,
 		previewVisible: value.ShowPreview, groupByRepository: value.GroupByRepository,
 		width: 100, height: 30, status: "Loading identity…", markdown: &markdownCache{},
 		spinner: spinner.New(spinner.WithSpinner(spinner.Line), spinner.WithStyle(lipgloss.NewStyle().Foreground(themeColor(palettes[value.Theme].Accent)))),
@@ -156,11 +159,20 @@ func (m Model) dismissedIDs(tab domain.Tab) []string {
 	return ids
 }
 
+func (m Model) excluded(repository string) bool {
+	for _, expression := range m.excludes {
+		if expression.MatchString(repository) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m Model) scopedKeys(tab domain.Tab) []domain.PRKey {
 	if m.scopes[tab] == scopeDismissed {
 		keys := make([]domain.PRKey, 0, len(m.store.DismissedIn[tab]))
 		for key := range m.store.DismissedIn[tab] {
-			if _, ok := m.store.Entities[key]; ok {
+			if pr, ok := m.store.Entities[key]; ok && !m.excluded(pr.Repository) {
 				keys = append(keys, key)
 			}
 		}
@@ -173,7 +185,7 @@ func (m Model) scopedKeys(tab domain.Tab) []domain.PRKey {
 	cutoff := time.Now().Add(-m.historyWindow())
 	for _, key := range m.store.Tabs[tab] {
 		pr := m.store.Entities[key]
-		if m.store.DismissedIn[tab][key] || pr.UpdatedAt.Before(cutoff) {
+		if m.store.DismissedIn[tab][key] || pr.UpdatedAt.Before(cutoff) || m.excluded(pr.Repository) {
 			continue
 		}
 		if (m.scopes[tab] == scopeOpen) == (pr.State == domain.StateOpen) {
@@ -454,12 +466,12 @@ func (m *Model) requestRepositories() tea.Cmd {
 
 func (m Model) filteredRepositories() []domain.Repository {
 	term := strings.TrimSpace(m.repoFilter)
-	if term == "" {
-		return m.store.Repositories
-	}
 	result := make([]domain.Repository, 0, len(m.store.Repositories))
 	for _, repository := range m.store.Repositories {
-		if matchesTerms(strings.TrimPrefix(repository.FullName, repository.Owner+"/"), term) {
+		if m.excluded(repository.FullName) {
+			continue
+		}
+		if term == "" || matchesTerms(strings.TrimPrefix(repository.FullName, repository.Owner+"/"), term) {
 			result = append(result, repository)
 		}
 	}
@@ -468,12 +480,12 @@ func (m Model) filteredRepositories() []domain.Repository {
 
 func (m Model) filteredNotifications() []domain.Notification {
 	term := strings.TrimSpace(m.notificationFilter)
-	if term == "" {
-		return m.notifications
-	}
 	result := make([]domain.Notification, 0, len(m.notifications))
 	for _, value := range m.notifications {
-		if matchesTerms(value.Repository+" "+value.Title+" #"+strconv.Itoa(value.Number), term) {
+		if m.excluded(value.Repository) {
+			continue
+		}
+		if term == "" || matchesTerms(value.Repository+" "+value.Title+" #"+strconv.Itoa(value.Number), term) {
 			result = append(result, value)
 		}
 	}

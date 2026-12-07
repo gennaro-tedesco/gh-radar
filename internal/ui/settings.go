@@ -14,13 +14,18 @@ type Settings struct {
 	ShowPreview bool
 	Theme       string
 	Grouped     bool
+	Exclude     string
+	LastExclude string
+	Editing     bool
+	Input       string
+	InputErr    string
 }
 
 func NewSettings(value config.Config, width, height int) *Settings {
 	settings := &Settings{
 		Refresh: value.RefreshInterval, History: value.HistoryWindow,
 		IconMode: value.IconMode, ShowPreview: value.ShowPreview, Theme: value.Theme,
-		Grouped: value.GroupByRepository,
+		Grouped: value.GroupByRepository, Exclude: value.ExcludePattern,
 	}
 	return settings
 }
@@ -32,5 +37,6 @@ func (s *Settings) Config(base config.Config) config.Config {
 	base.ShowPreview = s.ShowPreview
 	base.Theme = s.Theme
 	base.GroupByRepository = s.Grouped
+	base.ExcludePattern = s.Exclude
 	return base
 }

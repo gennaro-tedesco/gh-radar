@@ -864,9 +864,23 @@ func (m Model) settingsView() string {
 	if m.settings.Tab != 0 {
 		legend = "↑↓ scroll · ←→ switch tab · enter save · esc cancel"
 	}
+	bottom := muted.Render(legend)
+	if m.settings.Editing {
+		bottom = lipgloss.NewStyle().Foreground(themeColor(m.palette().Accent)).Render("exclude (comma separated regexes): " + m.settings.Input + "█")
+		if m.settings.InputErr != "" {
+			bottom += "  " + lipgloss.NewStyle().Foreground(themeColor(m.palette().Error)).Render(m.settings.InputErr)
+		}
+	}
 	return m.tabBar(settingsTabs, m.settings.Tab, func(int) bool { return true }) +
 		fitBlock(strings.Join(visible, "\n"), m.width, height) + "\n\n" +
-		ansi.Truncate(muted.Render(legend), m.width, "")
+		ansi.Truncate(bottom, m.width, "")
+}
+
+func excludeLabel(pattern string) string {
+	if pattern == "" {
+		return "None"
+	}
+	return "pattern"
 }
 
 func (m Model) settingsLines() []string {
@@ -883,6 +897,7 @@ func (m Model) settingsLines() []string {
 		{"Show preview", boolLabel(m.settings.ShowPreview)},
 		{"Color scheme", m.settings.Theme},
 		{"Group by repository", boolLabel(m.settings.Grouped)},
+		{"Exclude", excludeLabel(m.settings.Exclude)},
 	}
 	const labelWidth = 22
 	const valueWidth = 14
