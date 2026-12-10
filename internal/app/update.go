@@ -347,6 +347,9 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	if mouse, isMouse := message.(tea.MouseMsg); isMouse {
 		return m.updateMouse(mouse)
 	}
+	if paste, isPaste := message.(tea.PasteMsg); isPaste {
+		return m.updatePaste(paste.Content), nil
+	}
 	key, isKey := message.(tea.KeyPressMsg)
 	if !isKey {
 		return m, nil
@@ -489,6 +492,25 @@ func (m Model) updateExcludeInput(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+func (m Model) updatePaste(text string) Model {
+	text = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(text)
+	switch {
+	case m.mode == modeSettings && m.settings.Editing:
+		m.settings.Input += text
+		m.settings.InputErr = ""
+	case m.mode == modeSearch:
+		m.filters[m.tab] += text
+		m.selected[m.tab] = 0
+	case m.mode == modeRepoSearch:
+		m.repoFilter += text
+		m.repoSelected = 0
+	case m.mode == modeNotificationSearch:
+		m.notificationFilter += text
+		m.notificationIndex = 0
+	}
+	return m
 }
 
 func nextRefresh(current string, previous bool) string {

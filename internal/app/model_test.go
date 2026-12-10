@@ -102,6 +102,26 @@ func TestTabCountsMatchVisibleLists(t *testing.T) {
 	}
 }
 
+func TestPasteAppendsToActiveInput(t *testing.T) {
+	model := testModel()
+	updated, _ := model.Update(tea.PasteMsg{Content: "feature"})
+	if updated.(Model).filters[domain.TabMine] != "" {
+		t.Fatal("paste outside an input changed the filter")
+	}
+	model.mode = modeSearch
+	updated, _ = model.Update(tea.PasteMsg{Content: "feature/\none"})
+	if got := updated.(Model).filters[domain.TabMine]; got != "feature/ one" {
+		t.Fatalf("search filter after paste = %q", got)
+	}
+	model.mode = modeSettings
+	model.settings = ui.NewSettings(model.config, model.width, model.height)
+	model.settings.Editing = true
+	updated, _ = model.Update(tea.PasteMsg{Content: "^org/"})
+	if got := updated.(Model).settings.Input; got != "^org/" {
+		t.Fatalf("exclude input after paste = %q", got)
+	}
+}
+
 func TestSettingsEditorRespondsAndSaves(t *testing.T) {
 	model := testModel()
 	model.mode = modeSettings
