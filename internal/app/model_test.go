@@ -826,6 +826,38 @@ func TestPreviewActivityListsOnlyCommentsApprovalsAndClosing(t *testing.T) {
 	}
 }
 
+func TestActivityNextPreviousCommentKeys(t *testing.T) {
+	model := testModel()
+	prKey := model.filtered(model.tab)[0]
+	pr := model.store.Entities[prKey]
+	long := strings.Repeat("word ", 200)
+	pr.CommentSnapshots = []domain.CommentSnapshot{
+		{ID: "c1", Actor: "first", Body: long, UpdatedAt: time.Now().Add(-time.Hour)},
+		{ID: "c2", Actor: "second", Body: long, UpdatedAt: time.Now().Add(-2 * time.Hour)},
+		{ID: "c3", Actor: "third", Body: long, UpdatedAt: time.Now().Add(-3 * time.Hour)},
+	}
+	model.store.Entities[prKey] = pr
+	model.focus, model.previewSection = 1, 2
+	width, _ := model.previewSize()
+	_, starts := model.activityLayout(pr, width)
+
+	updated, _ := model.Update(key("n"))
+	next := updated.(Model)
+	if next.mode != modeNormal || next.currentPreviewScroll(prKey) != starts[1] {
+		t.Fatalf("n: mode %v scroll %d, want normal mode and scroll %d", next.mode, next.currentPreviewScroll(prKey), starts[1])
+	}
+	updated, _ = next.Update(key("N"))
+	if got := updated.(Model).currentPreviewScroll(prKey); got != starts[0] {
+		t.Fatalf("N: scroll %d, want %d", got, starts[0])
+	}
+
+	model.focus = 0
+	updated, _ = model.Update(key("n"))
+	if updated.(Model).mode != modeNotifications {
+		t.Fatalf("n with list focused should open notifications")
+	}
+}
+
 func TestPreviewActivitySeparatesUnreadEventsFromHistory(t *testing.T) {
 	model := testModel()
 	key := model.store.Tabs[domain.TabMine][0]

@@ -767,11 +767,17 @@ func (m Model) activityEntries(pr domain.PullRequest) []activityEntry {
 }
 
 func (m Model) previewActivity(pr domain.PullRequest, width int) []string {
+	lines, _ := m.activityLayout(pr, width)
+	return lines
+}
+
+func (m Model) activityLayout(pr domain.PullRequest, width int) ([]string, []int) {
 	entries := m.activityEntries(pr)
 	unread := m.unreadEvents(pr.Key)
 	if len(entries) == 0 && len(unread) == 0 {
-		return []string{lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render("No activity yet.")}
+		return []string{lipgloss.NewStyle().Foreground(themeColor(m.palette().Muted)).Render("No activity yet.")}, nil
 	}
+	starts := make([]int, 0, len(entries))
 	lines := make([]string, 0)
 	if len(unread) > 0 {
 		heading := lipgloss.NewStyle().Foreground(themeColor(m.palette().Accent)).Bold(true)
@@ -788,6 +794,7 @@ func (m Model) previewActivity(pr domain.PullRequest, width int) []string {
 		if index > 0 || len(unread) > 0 {
 			lines = append(lines, "")
 		}
+		starts = append(starts, len(lines))
 		lines = append(lines, ansi.Truncate(entry.header, width, "…"))
 		if entry.body != "" {
 			for _, line := range strings.Split(ansi.Wrap(entry.body, max(10, width-2), " "), "\n") {
@@ -795,7 +802,7 @@ func (m Model) previewActivity(pr domain.PullRequest, width int) []string {
 			}
 		}
 	}
-	return lines
+	return lines, starts
 }
 
 func (m Model) unreadEvents(key domain.PRKey) []domain.Activity {
@@ -950,6 +957,7 @@ func (m Model) keysView() string {
 			{"p", "toggle preview"},
 			{"z", "your repositories · Enter opens in browser"},
 			{"n", "last 20 notifications · / filters · Enter opens in browser"},
+			{"n / N", "in preview activity: next / previous comment"},
 			{"?", "settings and help"},
 			{"q / Ctrl+c", "quit"},
 		}},

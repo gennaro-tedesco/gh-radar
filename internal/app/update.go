@@ -843,7 +843,15 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "z":
 		m.mode = modeRepos
 		return m, m.requestRepositories()
+	case "N":
+		if m.focus == 1 && m.previewSection == 2 {
+			m.jumpActivity(false)
+		}
 	case "n":
+		if m.focus == 1 && m.previewSection == 2 {
+			m.jumpActivity(true)
+			return m, nil
+		}
 		m.mode = modeNotifications
 		m.notificationIndex = 0
 		m.focus = 0
@@ -1128,6 +1136,26 @@ func (m *Model) scrollPreview(delta int) {
 	scroll := m.currentPreviewScroll(pr.Key)
 	m.previewScroll = min(max(0, scroll+delta), max(0, len(body)-available))
 	m.previewScrollKey = pr.Key
+}
+
+func (m *Model) jumpActivity(forward bool) {
+	pr, ok := m.selectedPR()
+	if !ok {
+		return
+	}
+	width, _ := m.previewSize()
+	_, starts := m.activityLayout(pr, width)
+	scroll := m.currentPreviewScroll(pr.Key)
+	for index := range starts {
+		start := starts[index]
+		if !forward {
+			start = starts[len(starts)-1-index]
+		}
+		if (forward && start > scroll) || (!forward && start < scroll) {
+			m.scrollPreview(start - scroll)
+			return
+		}
+	}
 }
 
 func (m *Model) jump(bottom bool) {
