@@ -8,7 +8,6 @@ import (
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
-	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/cli/go-gh/v2/pkg/api"
 )
@@ -36,6 +35,5 @@ func TestPinnedDependencyAPIsCompile(t *testing.T) {
 	_ = list.New
 	_ = lipgloss.NewStyle
 	_ = glamour.Render
-	_ = huh.NewForm
 	_ = api.NewGraphQLClient
 }
