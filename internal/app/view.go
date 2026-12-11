@@ -737,12 +737,16 @@ func (m Model) activityEntries(pr domain.PullRequest) []activityEntry {
 		})
 	}
 	for _, review := range pr.ReviewSnapshots {
-		if review.State != "APPROVED" {
+		verb := "approved"
+		switch {
+		case review.State == "COMMENTED" && review.Body != "":
+			verb = "commented"
+		case review.State != "APPROVED":
 			continue
 		}
 		entries = append(entries, activityEntry{
 			at:     review.SubmittedAt,
-			header: dot(review.ID) + actor.Render("@"+review.Actor) + " approved" + age(review.SubmittedAt),
+			header: dot(review.ID) + actor.Render("@"+review.Actor) + " " + verb + age(review.SubmittedAt),
 			body:   review.Body,
 		})
 	}

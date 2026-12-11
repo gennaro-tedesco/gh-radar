@@ -140,12 +140,13 @@ func (value pullRequestFields) toDomain(host string) domain.PullRequest {
 
 type summaryPullRequestDTO struct {
 	pullRequestFields
-	Comments struct{ TotalCount int }
+	Comments         struct{ TotalCount int }
+	CommentedReviews struct{ TotalCount int } `graphql:"commentedReviews: reviews(states: COMMENTED)"`
 }
 
 func (value summaryPullRequestDTO) toDomain(host string) domain.PullRequest {
 	result := value.pullRequestFields.toDomain(host)
-	result.ConversationComments = value.Comments.TotalCount
+	result.ConversationComments = value.Comments.TotalCount + value.CommentedReviews.TotalCount
 	return result
 }
 
@@ -175,7 +176,8 @@ type pullRequestDTO struct {
 			Author      struct{ Login string }
 		}
 	} `graphql:"reviews(last: 20)"`
-	Commits struct {
+	CommentedReviews struct{ TotalCount int } `graphql:"commentedReviews: reviews(states: COMMENTED)"`
+	Commits          struct {
 		Nodes []struct {
 			Commit struct {
 				StatusCheckRollup *struct {
@@ -217,7 +219,7 @@ func (value pullRequestDTO) toDomain(host string) domain.PullRequest {
 	result.CheckSnapshots = value.checkSnapshots()
 	result.CommentSnapshots = value.commentSnapshots()
 	result.ReviewSnapshots = value.reviewSnapshots()
-	result.ConversationComments = value.Comments.TotalCount
+	result.ConversationComments = value.Comments.TotalCount + value.CommentedReviews.TotalCount
 	result.CommentsComplete = !value.Comments.PageInfo.HasPreviousPage
 	result.ReviewsComplete = !value.Reviews.PageInfo.HasPreviousPage
 	return result
