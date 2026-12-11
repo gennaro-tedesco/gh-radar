@@ -67,7 +67,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.notificationsFetching, m.notificationsLoading = false, false
 		m.notificationsErr = msg.err
 		if msg.err != nil {
-			return m, nil
+			return m, m.showError("Notifications could not be loaded", msg.err)
 		}
 		m.notifications, m.notificationsLoaded = msg.values, true
 		bodies := make(map[domain.PRKey]string, len(msg.values))
@@ -116,7 +116,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case identityLoadedMsg:
 		if msg.err != nil {
 			m.lastError, m.status = msg.err, "Authentication failed"
-			return m, nil
+			return m, m.showError("Authentication failed", msg.err)
 		}
 		m.store = store.New(msg.account)
 		m.status = "Authenticated"
@@ -132,6 +132,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case cacheLoadedMsg:
 		if msg.err != nil && !ignorableCacheError(msg.err) {
 			m.lastError = msg.err
+			return m, m.showError("Cache could not be loaded", msg.err)
 		}
 		if msg.err != nil {
 			return m, nil
@@ -152,15 +153,15 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.lastError = msg.err
 			m.orgsRequested = false
-		} else {
-			m.organizations = msg.values
+			return m, m.showError("Organizations could not be loaded", msg.err)
 		}
+		m.organizations = msg.values
 		return m, nil
 	case repositoriesLoadedMsg:
 		if msg.err != nil {
 			m.reposErr = msg.err
 			m.reposRequested = false
-			return m, nil
+			return m, m.showError("Repositories could not be loaded", msg.err)
 		}
 		current, selected := m.selectedRepository()
 		login := m.store.Account.Login
@@ -206,6 +207,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastError = msg.err
 			m.refreshHadError = true
 			m.status = fmt.Sprintf("%s failed · loading remaining tabs…", msg.tab)
+			prefetch = m.showError(fmt.Sprintf("%s could not be loaded", msg.tab), msg.err)
 		} else if msg.state == m.queryState(msg.tab) {
 			selected, _ := m.selectedPR()
 			m.store.Apply(msg.tab, msg.result.Items, msg.result.Total, msg.result.Partial, time.Now())
@@ -255,7 +257,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.lastError = msg.err
 			m.status = fmt.Sprintf("%s failed", msg.tab)
-			return m, nil
+			return m, m.showError(fmt.Sprintf("%s could not be loaded", msg.tab), msg.err)
 		}
 		selected, _ := m.selectedPR()
 		m.store.Apply(msg.tab, msg.result.Items, msg.result.Total, msg.result.Partial, time.Now())
@@ -271,7 +273,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.lastError = msg.err
 			m.status = "Dismissed failed"
-			return m, nil
+			return m, m.showError("Dismissed could not be loaded", msg.err)
 		}
 		selected, _ := m.selectedPR()
 		m.store.Remember(msg.items)
@@ -323,7 +325,7 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case configSavedMsg:
 		if msg.err != nil {
 			m.lastError = msg.err
-			return m, nil
+			return m, m.showError("Settings could not be saved", msg.err)
 		}
 		m.config = msg.value
 		m.previewVisible = msg.value.ShowPreview
@@ -335,11 +337,13 @@ func (m Model) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case cacheSavedMsg:
 		if msg.err != nil {
 			m.lastError = msg.err
+			return m, m.showError("Cache could not be saved", msg.err)
 		}
 		return m, nil
 	case browserOpenedMsg:
 		if msg.err != nil {
 			m.lastError = msg.err
+			return m, m.showError("Browser could not be opened", msg.err)
 		}
 		return m, nil
 	}
@@ -779,7 +783,7 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "r":
 		command := m.beginRefresh()
 		m.snackbarGeneration++
-		m.snackbar = "Refreshing…"
+		m.snackbar, m.snackbarError = "Refreshing…", false
 		return m, tea.Batch(command, expireSnackbar(m.snackbarGeneration))
 	case "b":
 		m.groupByRepository = !m.groupByRepository
@@ -830,7 +834,7 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.store.Dismiss(m.tab, pr.Key)
 		}
 		m.snackbarGeneration++
-		m.snackbar = fmt.Sprintf("%s %s#%d", verb, pr.Repository, pr.Number)
+		m.snackbar, m.snackbarError = fmt.Sprintf("%s %s#%d", verb, pr.Repository, pr.Number), false
 		return m, tea.Batch(m.persist(), expireSnackbar(m.snackbarGeneration))
 	case "y":
 		pr, ok := m.selectedPR()
@@ -838,7 +842,7 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.snackbarGeneration++
-		m.snackbar = "Copied " + pr.URL
+		m.snackbar, m.snackbarError = "Copied "+pr.URL, false
 		return m, tea.Batch(tea.SetClipboard(pr.URL), expireSnackbar(m.snackbarGeneration))
 	case "z":
 		m.mode = modeRepos

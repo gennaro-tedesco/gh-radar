@@ -139,6 +139,12 @@ func openURL(url string) tea.Cmd {
 	}
 }
 
+func (m *Model) showError(text string, err error) tea.Cmd {
+	m.snackbarGeneration++
+	m.snackbar, m.snackbarError = text+": "+err.Error(), true
+	return expireSnackbar(m.snackbarGeneration)
+}
+
 func expireSnackbar(generation uint64) tea.Cmd {
 	return tea.Tick(3*time.Second, func(time.Time) tea.Msg {
 		return snackbarExpiredMsg{generation: generation}

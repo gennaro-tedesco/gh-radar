@@ -91,6 +91,7 @@ type Model struct {
 	status                string
 	snackbar              string
 	snackbarGeneration    uint64
+	snackbarError         bool
 	lastError             error
 	spinner               spinner.Model
 	spinning              bool

@@ -1167,6 +1167,26 @@ func TestDismissHidesSelectedPullRequest(t *testing.T) {
 	}
 }
 
+func TestErrorShowsInFooterSnackbar(t *testing.T) {
+	m := testModel()
+	m.mode = modeRepos
+	updated, command := m.update(repositoriesLoadedMsg{err: errors.New("context deadline exceeded")})
+	m = updated.(Model)
+	if command == nil || !m.snackbarError {
+		t.Fatal("error did not schedule an error snackbar")
+	}
+	if !strings.Contains(m.footerView(), "Repositories could not be loaded: context deadline exceeded") {
+		t.Fatalf("error missing from footer: %q", m.footerView())
+	}
+	if strings.Count(ansi.Strip(m.View().Content), "context deadline exceeded") != 1 {
+		t.Fatal("raw error rendered outside the footer")
+	}
+	next, _ := m.updateNormal(key("y"))
+	if next.(Model).snackbarError {
+		t.Fatal("success snackbar kept the error colour")
+	}
+}
+
 func TestFirstFailingCheckMatchesFirstFailureShownInChecks(t *testing.T) {
 	pr := domain.PullRequest{CheckSnapshots: []domain.CheckSnapshot{
 		{Name: "build", Status: "COMPLETED", Conclusion: "SUCCESS", URL: "https://ci/build"},

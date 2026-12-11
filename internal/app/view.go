@@ -188,7 +188,7 @@ func (m Model) notificationsView(width, height int) string {
 	header := m.searchBox(width, m.notificationFilter, "Filter notifications…", m.mode == modeNotificationSearch, tag, "⌕ ")
 	switch {
 	case !m.notificationsLoaded && m.notificationsErr != nil:
-		return fitBlock(header+"\n\nNotifications could not be loaded.\n\n"+m.notificationsErr.Error(), width, height)
+		return fitBlock(header+"\n\nNotifications could not be loaded.", width, height)
 	case !m.notificationsLoaded:
 		return fitBlock(header+"\n\nLoading notifications…", width, height)
 	case len(m.notifications) == 0:
@@ -292,7 +292,7 @@ func (m Model) readmeView(width, height int) string {
 func (m Model) repositoryList(values []domain.Repository, width, height int) string {
 	switch {
 	case !m.reposLoaded && m.reposErr != nil:
-		return "Repositories could not be loaded.\n\n" + m.reposErr.Error()
+		return "Repositories could not be loaded."
 	case !m.reposLoaded:
 		return "Loading repositories…"
 	case len(values) == 0:
@@ -371,7 +371,7 @@ func (m Model) listView(height, width int) string {
 			return "Loading pull requests from GitHub…\n\nInitial discovery checks all three global views and may take a few seconds."
 		}
 		if m.lastError != nil {
-			return "Pull requests could not be loaded.\n\n" + m.lastError.Error()
+			return "Pull requests could not be loaded."
 		}
 		return "No pull requests loaded or matched."
 	}
@@ -820,7 +820,11 @@ func (m Model) unreadEvents(key domain.PRKey) []domain.Activity {
 
 func (m Model) footerView() string {
 	if m.snackbar != "" {
-		text := lipgloss.NewStyle().Foreground(themeColor(m.palette().Success)).Render(m.snackbar)
+		colour := m.palette().Success
+		if m.snackbarError {
+			colour = m.palette().Error
+		}
+		text := lipgloss.NewStyle().Foreground(themeColor(colour)).Render(m.snackbar)
 		if m.refreshing && m.snackbar == "Refreshing…" {
 			text += " " + m.spinner.View()
 		}
