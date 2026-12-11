@@ -932,7 +932,7 @@ func (m Model) keysView() string {
 			{"Mouse", "click to select · wheel to scroll"},
 		}},
 		{"Actions", [][2]string{
-			{"Enter", "open PR in browser"},
+			{"Enter", "open PR in browser · in checks: first failing check"},
 			{"y", "copy PR URL to clipboard"},
 			{"a", "mark selected PR as read"},
 			{"A", "mark everything as read"},

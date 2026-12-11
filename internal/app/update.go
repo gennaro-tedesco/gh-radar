@@ -852,13 +852,32 @@ func (m Model) updateNormal(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "A":
 		m.mode = modeConfirmAll
 	case "enter":
-		if pr, ok := m.selectedPR(); ok {
-			return m, openURL(pr.URL)
+		pr, ok := m.selectedPR()
+		if !ok {
+			return m, nil
 		}
+		if check, found := firstFailingCheck(pr); found && m.focus == 1 && m.previewSection == 1 {
+			return m, openURL(check.URL)
+		}
+		return m, openURL(pr.URL)
 	case "esc":
 		m.filters[m.tab] = ""
 	}
 	return m, nil
+}
+
+func firstFailingCheck(pr domain.PullRequest) (domain.CheckSnapshot, bool) {
+	var first domain.CheckSnapshot
+	found := false
+	for _, check := range pr.CheckSnapshots {
+		if !domain.CheckFailed(check.Conclusion) || check.URL == "" {
+			continue
+		}
+		if !found || check.Name < first.Name {
+			first, found = check, true
+		}
+	}
+	return first, found
 }
 
 func (m Model) updateMouse(message tea.MouseMsg) (tea.Model, tea.Cmd) {
@@ -870,7 +889,7 @@ func (m Model) updateMouse(message tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m.updateRepositoryMouse(message)
 	}
 	if m.mode == modeNotifications || m.mode == modeNotificationSearch {
-		return m, nil
+		return m.updateNotificationMouse(message)
 	}
 	switch message.(type) {
 	case tea.MouseWheelMsg:
@@ -936,8 +955,9 @@ func (m Model) updateSettingsMouse(message tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		row := mouse.Y - 2 + m.settingsWindow(6)
-		if m.settings.Tab != 0 || row < 0 || row > 5 {
+		total := len(m.settingsLines())
+		row := mouse.Y - 2 + m.settingsWindow(total)
+		if m.settings.Tab != 0 || row < 0 || row >= total {
 			return m, nil
 		}
 		if row == m.settings.Cursor {
@@ -989,6 +1009,54 @@ func (m *Model) selectRepositoryAt(x, y int) {
 		return
 	}
 	m.repoSelected = rows[position].index
+}
+
+func (m Model) updateNotificationMouse(message tea.MouseMsg) (tea.Model, tea.Cmd) {
+	mouse := message.Mouse()
+	switch message.(type) {
+	case tea.MouseWheelMsg:
+		switch mouse.Button {
+		case tea.MouseWheelUp:
+			return m.updateNotifications(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}))
+		case tea.MouseWheelDown:
+			return m.updateNotifications(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+		}
+	case tea.MouseClickMsg:
+		if mouse.Button == tea.MouseLeft {
+			m.selectNotificationAt(mouse.X, mouse.Y)
+		}
+	}
+	return m, nil
+}
+
+func (m *Model) selectNotificationAt(x, y int) {
+	leftWidth, _, gutterWidth, bodyHeight := m.paneSizes()
+	bodyTop := lipgloss.Height(m.tabsView()) - 1
+	if x >= leftWidth {
+		if m.previewVisible {
+			m.focus = 1
+			width, _ := m.previewSize()
+			m.selectPreviewLabelAt(x-leftWidth-gutterWidth-1, y-bodyTop, width)
+		}
+		return
+	}
+	values := m.filteredNotifications()
+	if !m.notificationsLoaded || len(values) == 0 {
+		return
+	}
+	searchHeight := lipgloss.Height(m.searchBox(leftWidth, "", "", false, "", "⌕ "))
+	height := max(1, bodyHeight-searchHeight-1)
+	line := y - (bodyTop + searchHeight + 1)
+	if line < 0 || line >= height {
+		return
+	}
+	for _, index := range listWindow(make([]listRow, len(values)), min(m.notificationIndex, len(values)-1), height) {
+		if line < prRowHeight {
+			m.notificationIndex, m.focus = index, 0
+			return
+		}
+		line -= prRowHeight
+	}
 }
 
 func (m *Model) selectRowAt(x, y int) {

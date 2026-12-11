@@ -477,6 +477,28 @@ func TestMouseControlsSettings(t *testing.T) {
 	}
 }
 
+func TestMouseSelectsAndEditsExcludeSetting(t *testing.T) {
+	model := testModel()
+	model.mode = modeSettings
+	model.settings = ui.NewSettings(model.config, model.width, model.height)
+	excludeY := -1
+	for y, line := range strings.Split(ansi.Strip(model.View().Content), "\n") {
+		if strings.Contains(line, "Exclude") {
+			excludeY = y
+		}
+	}
+	click := tea.MouseClickMsg(tea.Mouse{X: 3, Y: excludeY, Button: tea.MouseLeft})
+	updated, _ := model.Update(click)
+	got := updated.(Model)
+	if got.settings.Cursor != 6 {
+		t.Fatalf("settings cursor = %d, want 6", got.settings.Cursor)
+	}
+	updated, _ = got.Update(click)
+	if !updated.(Model).settings.Editing {
+		t.Fatal("clicking the selected Exclude setting did not open the input")
+	}
+}
+
 func TestQuestionMarkTogglesSettings(t *testing.T) {
 	model := testModel()
 	question := tea.KeyPressMsg(tea.Key{Code: '?', Text: "?"})
@@ -1113,6 +1135,23 @@ func TestDismissHidesSelectedPullRequest(t *testing.T) {
 	}
 }
 
+func TestFirstFailingCheckMatchesFirstFailureShownInChecks(t *testing.T) {
+	pr := domain.PullRequest{CheckSnapshots: []domain.CheckSnapshot{
+		{Name: "build", Status: "COMPLETED", Conclusion: "SUCCESS", URL: "https://ci/build"},
+		{Name: "zeta", Status: "COMPLETED", Conclusion: "FAILURE", URL: "https://ci/zeta"},
+		{Name: "alpha", Status: "COMPLETED", Conclusion: "TIMED_OUT", URL: "https://ci/alpha"},
+		{Name: "aaa", Status: "COMPLETED", Conclusion: "FAILURE"},
+	}}
+	check, ok := firstFailingCheck(pr)
+	if !ok || check.URL != "https://ci/alpha" {
+		t.Fatalf("first failing check = %#v, %v; want alpha", check, ok)
+	}
+	pr.CheckSnapshots = pr.CheckSnapshots[:1]
+	if _, ok := firstFailingCheck(pr); ok {
+		t.Fatal("passing checks reported as failing")
+	}
+}
+
 func TestYankCopiesSelectedPullRequestURL(t *testing.T) {
 	m := testModel()
 	pr, _ := m.selectedPR()
@@ -1668,6 +1707,53 @@ func TestNotificationFilterNarrowsListAndEscClears(t *testing.T) {
 	if model.mode != modeNotifications || model.notificationFilter != "" || len(model.filteredNotifications()) != 2 {
 		t.Fatal("esc did not clear the filter first")
 	}
+}
+
+func TestNotificationPanelMouseScrollAndClick(t *testing.T) {
+	model := testModel()
+	pr := model.store.Entities[model.store.Tabs[domain.TabMine][0]]
+	model.mode, model.notificationsLoaded = modeNotifications, true
+	model.notifications = []domain.Notification{
+		{ID: "1", Repository: pr.Repository, Number: pr.Number, Title: pr.Title, URL: pr.URL, State: domain.StateOpen, PR: pr},
+		{ID: "2", Repository: "acme/web", Number: 8, Title: "Add page", URL: "https://github.com/acme/web/pull/8", State: domain.StateOpen},
+	}
+	updated, _ := model.Update(tea.MouseWheelMsg(tea.Mouse{Button: tea.MouseWheelDown}))
+	if got := updated.(Model).notificationIndex; got != 1 {
+		t.Fatalf("wheel down selected %d, want 1", got)
+	}
+	updated, _ = updated.(Model).Update(tea.MouseWheelMsg(tea.Mouse{Button: tea.MouseWheelUp}))
+	if got := updated.(Model).notificationIndex; got != 0 {
+		t.Fatalf("wheel up selected %d, want 0", got)
+	}
+	lines := strings.Split(ansi.Strip(model.View().Content), "\n")
+	target := -1
+	for y, line := range lines {
+		if strings.Contains(line, "Add page") {
+			target = y
+			break
+		}
+	}
+	updated, _ = model.Update(tea.MouseClickMsg(tea.Mouse{X: 5, Y: target, Button: tea.MouseLeft}))
+	if got := updated.(Model).notificationIndex; got != 1 {
+		t.Fatalf("clicked notification %d, want 1", got)
+	}
+	leftWidth, _, _, _ := model.paneSizes()
+	for y, line := range lines {
+		runes := []rune(line)
+		if len(runes) <= leftWidth {
+			continue
+		}
+		right := string(runes[leftWidth:])
+		if offset := strings.Index(right, "Checks ("); offset >= 0 {
+			x := leftWidth + len([]rune(right[:offset]))
+			updated, _ = model.Update(tea.MouseClickMsg(tea.Mouse{X: x, Y: y, Button: tea.MouseLeft}))
+			if got := updated.(Model); got.focus != 1 || got.previewSection != 1 {
+				t.Fatalf("clicking Checks label: focus %d section %d", got.focus, got.previewSection)
+			}
+			return
+		}
+	}
+	t.Fatal("Checks label not found in notification preview")
 }
 
 func TestQOnlyQuitsFromPullRequestScreen(t *testing.T) {
