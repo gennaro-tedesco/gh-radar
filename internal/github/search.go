@@ -160,7 +160,7 @@ type pullRequestDTO struct {
 			ID        string
 			URL       string
 			UpdatedAt time.Time
-			BodyText  string
+			Body      string
 			Author    struct{ Login string }
 		}
 	} `graphql:"comments(last: 20)"`
@@ -172,7 +172,7 @@ type pullRequestDTO struct {
 			URL         string
 			State       string
 			SubmittedAt *time.Time
-			BodyText    string
+			Body        string
 			Author      struct{ Login string }
 		}
 	} `graphql:"reviews(last: 20)"`
@@ -230,7 +230,7 @@ func (value pullRequestDTO) commentSnapshots() []domain.CommentSnapshot {
 	for _, comment := range value.Comments.Nodes {
 		result = append(result, domain.CommentSnapshot{
 			ID: comment.ID, Actor: comment.Author.Login, URL: comment.URL, UpdatedAt: comment.UpdatedAt,
-			Body: cleanText(comment.BodyText),
+			Body: cleanText(comment.Body),
 		})
 	}
 	return result
@@ -244,7 +244,7 @@ func (value pullRequestDTO) reviewSnapshots() []domain.ReviewSnapshot {
 		}
 		result = append(result, domain.ReviewSnapshot{
 			ID: review.ID, Actor: review.Author.Login, URL: review.URL,
-			State: review.State, SubmittedAt: *review.SubmittedAt, Body: cleanText(review.BodyText),
+			State: review.State, SubmittedAt: *review.SubmittedAt, Body: cleanText(review.Body),
 		})
 	}
 	return result

@@ -797,9 +797,7 @@ func (m Model) activityLayout(pr domain.PullRequest, width int) ([]string, []int
 		starts = append(starts, len(lines))
 		lines = append(lines, ansi.Truncate(entry.header, width, "…"))
 		if entry.body != "" {
-			for _, line := range strings.Split(ansi.Wrap(entry.body, max(10, width-2), " "), "\n") {
-				lines = append(lines, "  "+line)
-			}
+			lines = append(lines, m.markdown.render(entry.body, max(10, width), m.config.Theme == "catppuccin-latte")...)
 		}
 	}
 	return lines, starts

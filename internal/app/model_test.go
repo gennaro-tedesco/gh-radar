@@ -1266,6 +1266,19 @@ func key(value string) tea.KeyPressMsg {
 	}
 }
 
+func TestActivityRendersCommentMarkdown(t *testing.T) {
+	model := testModel()
+	prKey := model.filtered(model.tab)[0]
+	pr := model.store.Entities[prKey]
+	pr.CommentSnapshots = []domain.CommentSnapshot{
+		{ID: "c1", Actor: "reviewer", Body: "Looks **good**, see `main.go`", UpdatedAt: time.Now()},
+	}
+	text := ansi.Strip(strings.Join(model.previewActivity(pr, 60), "\n"))
+	if strings.Contains(text, "**") || strings.Contains(text, "`") || !strings.Contains(text, "Looks good, see") || !strings.Contains(text, "main.go") {
+		t.Fatalf("comment markdown not rendered:\n%s", text)
+	}
+}
+
 func TestRenderMarkdownFormatsBody(t *testing.T) {
 	lines := renderMarkdown("## Summary\n\n- **bold** item\n- `code` item", 40, false)
 	text := ansi.Strip(strings.Join(lines, "\n"))
