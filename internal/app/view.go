@@ -134,7 +134,7 @@ func (m Model) tabTitle(tab domain.Tab) string {
 
 func (m Model) filterView(width int) string {
 	scope := m.scopes[m.tab].name()
-	total := m.store.Total[m.tab]
+	total := max(m.store.Total[m.tab], len(m.scopedKeys(m.tab)))
 	if m.scopes[m.tab] == scopeDismissed {
 		total = len(m.store.DismissedIn[m.tab])
 	}

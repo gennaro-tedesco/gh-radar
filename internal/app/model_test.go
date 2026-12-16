@@ -938,6 +938,27 @@ func TestScopeLoadingShowsSpinnerInsteadOfCounts(t *testing.T) {
 	}
 }
 
+func TestMentionsTotalCountsRetainedPullRequests(t *testing.T) {
+	model := testModel()
+	model.tab = domain.TabMentions
+	now := time.Now()
+	open := domain.PullRequest{Key: domain.PRKey{Host: "github.com", NodeID: "open"}, State: domain.StateOpen, UpdatedAt: now}
+	closed := domain.PullRequest{Key: domain.PRKey{Host: "github.com", NodeID: "closed"}, State: domain.StateClosed, UpdatedAt: now}
+	model.store.Apply(domain.TabMentions, []domain.PullRequest{open, closed}, 2, false, now)
+	model.store.Apply(domain.TabMentions, nil, 0, false, now)
+	for scope, want := range map[scope]string{scopeOpen: "Open 1/1", scopeClosed: "Closed 1/1"} {
+		model.scopes[domain.TabMentions] = scope
+		if tag := ansi.Strip(model.filterView(120)); !strings.Contains(tag, want) {
+			t.Fatalf("tag = %q, want %q", tag, want)
+		}
+	}
+	model.scopes[domain.TabMentions] = scopeOpen
+	model.filters[domain.TabMentions] = "no-match"
+	if tag := ansi.Strip(model.filterView(120)); !strings.Contains(tag, "Open 0/1") {
+		t.Fatalf("text filter changed the total: %q", tag)
+	}
+}
+
 func TestScopeResultAppliesOnlyWhenConditionIsCurrent(t *testing.T) {
 	model := testModel()
 	model.scopes[domain.TabMine] = scopeClosed

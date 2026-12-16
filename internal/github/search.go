@@ -33,7 +33,7 @@ func (c *Client) DiscoverTab(ctx context.Context, login string, tab domain.Tab, 
 	qualifiers := [domain.TabCount]string{
 		"is:pr author:" + login,
 		"is:pr review-requested:" + login,
-		"is:pr mentions:" + login,
+		fmt.Sprintf("is:pr (mentions:%[1]s OR (user:%[1]s -author:%[1]s))", login),
 	}
 	if tab < 0 || tab >= domain.TabCount {
 		return TabDiscovery{}, fmt.Errorf("invalid tab %d", tab)
@@ -86,7 +86,7 @@ type searchQuery struct {
 		Nodes []struct {
 			PullRequest summaryPullRequestDTO `graphql:"... on PullRequest"`
 		}
-	} `graphql:"search(query: $query, type: ISSUE, first: $first, after: $after)"`
+	} `graphql:"search(query: $query, type: ISSUE_ADVANCED, first: $first, after: $after)"`
 	RateLimit struct {
 		Cost      int
 		Remaining int
