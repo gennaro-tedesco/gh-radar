@@ -381,7 +381,7 @@ func (m Model) listView(height, width int) string {
 	lines := make([]string, 0, height)
 	for _, row := range visibleRows {
 		if rows[row].header {
-			lines = append(lines, lipgloss.NewStyle().Bold(true).Foreground(themeColor(m.palette().Accent)).Render(fitLine(rows[row].repository, width)))
+			lines = append(lines, lipgloss.NewStyle().Foreground(themeColor(m.palette().Accent)).Render(fitLine(rows[row].repository, width)))
 			continue
 		}
 		pr := m.store.Entities[rows[row].key]
@@ -429,7 +429,7 @@ func (m Model) prRowLines(pr domain.PullRequest, width int, selected, grouped, l
 	number := lipgloss.NewStyle().Foreground(lipgloss.Color("#C084FC")).Bold(true).Render(fmt.Sprintf("#%d", pr.Number))
 	description := number
 	if !grouped {
-		description = lipgloss.NewStyle().Foreground(lipgloss.Color("#BFD7FF")).Render(pr.Repository) + " " + number
+		description = lipgloss.NewStyle().Foreground(themeColor(m.palette().Accent)).Render(pr.Repository) + " " + number
 	}
 	description += suffix
 	indent := lipgloss.Width(prefix)

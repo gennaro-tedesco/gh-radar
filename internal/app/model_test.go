@@ -614,6 +614,20 @@ func TestGroupingRendersPRsAsTreeChildren(t *testing.T) {
 	t.Logf("\n%s", strings.Join(lines, "\n"))
 }
 
+func TestRepositoryNameColorMatchesAcrossGrouping(t *testing.T) {
+	model := testModel()
+	want := ansi.Style{}.ForegroundColor(themeColor(model.palette().Accent)).String()
+	want = strings.TrimSuffix(strings.TrimPrefix(want, "\x1b["), "m")
+	for _, grouped := range []bool{false, true} {
+		model.groupByRepository = grouped
+		list := model.listView(40, 80)
+		before, _, found := strings.Cut(list, "other/api")
+		if !found || !strings.Contains(before[strings.LastIndex(before, "\x1b["):], want) {
+			t.Fatalf("grouped=%t repository name does not use the accent color:\n%q", grouped, list)
+		}
+	}
+}
+
 func TestGroupedNavigationMovesBetweenPullRequests(t *testing.T) {
 	model := testModel()
 	first := model.store.Tabs[domain.TabMine][0]
